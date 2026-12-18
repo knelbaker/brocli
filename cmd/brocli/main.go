@@ -82,27 +82,10 @@ func run(parent context.Context, args []string) error {
 		return err
 	}
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.Flag("no-sandbox", false),
-		chromedp.Flag("enable-gpu", true),
-		// Keep chromedp's default features when adding Vulkan.
-		chromedp.Flag("enable-features", "NetworkService,NetworkServiceInProcess,Vulkan"),
-		// Keep Vulkan available without presenting through a Vulkan swapchain.
-		chromedp.Flag("disable-vulkan-surface", true),
-	)
-	if os.Getenv("BROCLI_UNSAFE_WEBGPU") != "0" {
-		fmt.Fprintln(os.Stderr, "Warning: experimental WebGPU enabled. Chromium may allow blocked adapters.")
-		opts = append(opts, chromedp.Flag("enable-unsafe-webgpu", true))
+	if headed && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return errors.New("--headed requires a display. Run from a terminal in your Linux desktop session")
 	}
-	if headed {
-		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
-			return errors.New("--headed requires a display. Run from a terminal in your Linux desktop session")
-		}
-		opts = append(opts, chromedp.VisibleWindow)
-	}
-	if (!headed && os.Getenv("DISPLAY") == "") || os.Getenv("BROCLI_VULKAN_ANGLE") == "1" {
-		opts = append(opts, chromedp.Flag("use-angle", "vulkan"))
-	}
+	opts := browserOptions(headed)
 	alloc, release := chromedp.NewExecAllocator(parent, opts...)
 	defer release()
 	ctx, closeBrowser := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
@@ -137,12 +120,9 @@ func run(parent context.Context, args []string) error {
 		}
 		fmt.Fprintln(os.Stderr, "brocli:", loadErr)
 	}
-	if loadErr == nil {
+	if !headed {
 		if err := checkWebGPU(ctx); err != nil {
-			if !headed {
-				return err
-			}
-			fmt.Fprintln(os.Stderr, "brocli:", err)
+			return err
 		}
 	}
 	fmt.Println("Press Ctrl+C to close the browser.")
@@ -152,4 +132,19 @@ func run(parent context.Context, args []string) error {
 		return errors.New("browser closed unexpectedly")
 	}
 	return nil
+}
+
+func browserOptions(headed bool) []chromedp.ExecAllocatorOption {
+	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.Flag("no-sandbox", false), chromedp.Flag("enable-gpu", true))
+	if headed {
+		opts = append(opts, chromedp.VisibleWindow)
+	}
+	if os.Getenv("BROCLI_UNSAFE_WEBGPU") != "0" {
+		fmt.Fprintln(os.Stderr, "Warning: experimental WebGPU enabled. Chromium may allow blocked adapters.")
+		opts = append(opts, chromedp.Flag("enable-unsafe-webgpu", true))
+	}
+	if os.Getenv("BROCLI_VULKAN_ANGLE") != "0" {
+		opts = append(opts, chromedp.Flag("use-angle", "vulkan"))
+	}
+	return opts
 }

@@ -50,24 +50,19 @@ the failure in the window.
 
 ## WebGPU on Linux
 
-Every launch requests GPU acceleration, Vulkan, and experimental WebGPU
-(`--enable-unsafe-webgpu`). This can bypass Chromium's WebGPU adapter
-blocklist for this browser instance. It does not change your regular browser
-settings or install GPU drivers. To disable the experimental flag, use
-`BROCLI_UNSAFE_WEBGPU=0 ./brocli 78793186308172 ~/.config/brocli/account.token`.
+Both modes request GPU acceleration and enable experimental WebGPU by
+default. This can bypass Chromium's adapter blocklist. Set
+`BROCLI_UNSAFE_WEBGPU=0` to disable the experimental flag.
 
-Headless launches without an X display also select Vulkan for ANGLE.
-After a successful page load,
-brocli requests a WebGPU adapter and creates and releases a temporary device.
-`WebGPU: ready` confirms device creation on that page. It does not verify
-hardware acceleration or that Roblox selected WebGPU.
-If the device check fails or times out, headless mode exits with an error.
-Headed mode reports the error and keeps the window open for inspection.
+Both modes use Vulkan for ANGLE by default, even when a display is
+available. Set `BROCLI_VULKAN_ANGLE=0` to let Chromium choose the backend.
 
-If WebGPU is unavailable, open `chrome://gpu` in a new tab of the same
-headed browser. Check **Graphics Feature Status** and **Problems Detected**.
-If no compatible adapter is available, check whether the same Linux user
-can see a Vulkan device with `vulkaninfo --summary`.
-If Chromium picks a fallback adapter, compare the same headed launch with
-`BROCLI_VULKAN_ANGLE=1` to select Vulkan for ANGLE. This does not force a
-specific WebGPU adapter. Compare the vendor shown on the WebGPU line.
+Headed mode leaves WebGPU device creation to Web Play. Check **Graphics
+Feature Status** and **Problems Detected** in `chrome://gpu` in the same
+window if rendering fails.
+
+After the page loads in headless mode, brocli creates and releases a
+temporary WebGPU device. `WebGPU: ready` confirms device creation. It does
+not verify hardware acceleration or that Roblox selected WebGPU. If the
+check fails or times out, brocli prints the headless GL renderer and GPU
+feature status when available, then exits with an error.

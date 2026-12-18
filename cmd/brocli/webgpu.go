@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/systeminfo"
 	"github.com/chromedp/chromedp"
 )
 
@@ -41,8 +45,31 @@ func checkWebGPU(parent context.Context) error {
 		status = "unknown (probe timed out or page changed)"
 	}
 	if !strings.HasPrefix(status, "ready (") {
-		return fmt.Errorf("WebGPU required for Web Play: %s. Check chrome://gpu in --headed mode", status)
+		reportHeadlessGPU(parent)
+		return fmt.Errorf("WebGPU required for Web Play: %s", status)
 	}
 	fmt.Println("WebGPU:", status)
 	return nil
+}
+
+func reportHeadlessGPU(parent context.Context) {
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	defer cancel()
+	info, err := chromedp.CallBrowser(ctx, systeminfo.GetInfo, cdp.Empty{})
+	if err != nil || info.GPU == nil {
+		return
+	}
+	var attrs struct {
+		Renderer string `json:"glRenderer"`
+	}
+	var features struct {
+		WebGPU string `json:"webgpu"`
+		Vulkan string `json:"vulkan"`
+	}
+	if json.Unmarshal(info.GPU.AuxAttributes, &attrs) == nil {
+		fmt.Fprintf(os.Stderr, "Headless GL renderer: %q\n", attrs.Renderer)
+	}
+	if json.Unmarshal(info.GPU.FeatureStatus, &features) == nil {
+		fmt.Fprintf(os.Stderr, "Headless GPU status: WebGPU=%q Vulkan=%q\n", features.WebGPU, features.Vulkan)
+	}
 }
