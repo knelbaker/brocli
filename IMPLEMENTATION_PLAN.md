@@ -2,22 +2,29 @@
 
 ## Objective and first milestone
 
-From SSH, an operator can start two accounts in the same target experience on one Linux machine, close the SSH connection, check which accounts are still in-game, interact with one account, and stop it without disturbing the other. Each account runs the full player on its own off-screen display. A temporary interactive view is acceptable for initial sign-in, MFA, and troubleshooting. Normal operation should require only the CLI.
+From SSH, an operator can start two accounts in the same target experience on one Linux machine, close the SSH connection, check which accounts are still in-game, interact with one account, and stop it without disturbing the other. Each account runs the Web Play session on its own off-screen display. A temporary interactive view is acceptable for initial sign-in, MFA, and troubleshooting. Normal operation should require only the CLI.
 
-Use **Mocktail with one persistent account profile per container** as the first design to evaluate. Mocktail runs the Android Roblox client through SDL3 and Vulkan or OpenGL. Its maintainers explicitly decline multi-instance launching. Their FAQ supplies no two-container test result. Treat concurrent joins as a feasibility experiment. Establish a single-client baseline first and record any restriction the stock runtime reports as a compatibility finding. [Mocktail README](https://github.com/komaruworld/mocktail#readme) · [Multi-instance FAQ](https://github.com/komaruworld/mocktail/blob/main/FAQ.md#can-i-run-multiple-roblox-instances)
+Use **Roblox Web Play in Chrome** with one persistent browser profile per account. The operator confirmed that Web Play runs on Linux and that teleporting from an owned place into the target game works. Use that manual flow as the baseline. The first milestone is to reproduce it from SSH with two isolated browser sessions.
+
+### Launch route
+
+1. Treat `--place` as the final destination. For a directly eligible experience, select **Play in Browser** on its Creator Hub page. For other destinations, open the same control on an owned launcher experience. Each account needs creator access to the entry experience and ordinary play access to the destination. [Web Play announcement](https://devforum.roblox.com/t/creators-can-test-games-on-the-web/4964592)
+2. Configure a route per destination with its Creator Hub entry page, entry place ID, and target place ID. Start with one published launcher whose server has a fixed destination. For more targets, map each to a dedicated launcher or add a server-validated selector. Reject unmapped targets before starting Chrome. Avoid changing a shared destination during concurrent launches.
+3. In the launcher, restrict forwarding to approved user IDs. Enable **Allow Third Party Teleports** for destinations owned by others. On player arrival, issue one server-side `TeleportService:TeleportAsync` call for that player and the configured target. Reject self-routes. Handle thrown errors and `TeleportInitFailed` with a visible failure message and redacted server diagnostics. Leave retries to the supervisor. [Roblox teleport guide](https://create.roblox.com/docs/projects/teleport)
+4. Follow the active Web Play surface through navigation or a new tab. Keep launcher arrival and teleport initiation separate from confirmed target membership. A launcher departure alone proves nothing about arrival. Suppress actions until the observer confirms the expected account at the destination.
 
 ## How to pick up this plan
 
-The repository starts with this plan and an empty README. All file names and commands below describe work to implement. Use the numbered work items as units of work. Finish each by recording the exact check you ran, its result, and the next outstanding item in your handoff. For a hardware check, include the runtime versions and the observation that established success. If a GPU host, account owner, or test place is unavailable, identify the missing prerequisite and continue with the items marked local.
+The repository starts with this plan and an empty README. All file names and commands below describe work to implement. Use the numbered work items as units of work. Finish each by recording the exact check you ran, its result, and the next outstanding item in your handoff. For a hardware check, include the runtime versions and the observation that established success. If a Linux host, account owner, or test place is unavailable, identify the missing prerequisite and continue with the items marked local.
 
 | Order | Work items | Where to run | What unlocks the next step |
 | --- | --- | --- | --- |
-| 1 | 1a–1c | Linux GPU host, two distinct test accounts, operator for first login | Reproducible two-account evidence, or a documented fallback result |
-| 2 | 2a–2c | Local with a fake worker, then GPU host with real worker | CLI lifecycle and crash recovery pass against both |
+| 1 | 1a–1c | Linux host, two distinct test accounts, operator for first login | Reproducible two-account evidence, or a documented isolation failure |
+| 2 | 2a–2c | Local with a fake worker, then Linux host with real worker | CLI lifecycle and crash recovery pass against both |
 | 3 | 3a–3b | Local event fixtures, then live test place | Reliable membership signal or explicit unknown state |
-| 4 | 4a | GPU host | Resource sampler and single-account baseline |
+| 4 | 4a | Linux host | Resource sampler and single-account baseline |
 | 5 | 5a–5b | Local scheduler tests, then two accounts in test place | Verified action routing and controlled idle experiment |
-| 6 | 4b, then 6a–6b | GPU host, then a fresh installation | Measured capacity, reproducible installation and recovery |
+| 6 | 4b, then 6a–6b | Linux host, then a fresh installation | Measured capacity, reproducible installation and recovery |
 
 The local parts of 2a, 2b, and 3a can proceed while hardware testing is pending. Keep experimental launch arguments in the Stage 1 scripts until they work on the target host. Use the validated script as the reference for the production worker adapter.
 
@@ -31,37 +38,20 @@ The local parts of 2a, 2b, and 3a can proceed while hardware testing is pending.
 | Session observer | Timestamp evidence of process health, game join, disconnect, and last confirmed game activity. Expose the source and age of evidence. |
 | Interaction driver | Deliver a small set of named game actions to a specific worker through its private compositor. Release held inputs on timeout, cancellation, and shutdown. |
 
-Keep an immutable runtime image separate from the writable profile and disposable session files. Give each profile one writer. Protect persistent login data with host-user-only permissions. Use client-managed interactive login and keep passwords, cookies, launch tickets, screenshots, and raw join URLs out of routine logs. Use local sockets for both administration and temporary display access. Record the tested kernel, GPU driver, compositor, Flatpak runtime, Mocktail version and commit reported by Flatpak, and Roblox client version with each benchmark.
+Keep an immutable runtime image separate from the writable profile and disposable session files. Give each profile one writer. Protect persistent login data with host-user-only permissions. Use interactive Creator Hub login and keep passwords, cookies, launch tickets, screenshots, and raw join URLs out of routine logs. Use local sockets for both administration and temporary display access. Record the tested kernel, GPU driver, compositor, Chrome version, worker image digest, and Web Play build when visible with each benchmark.
 
-## Stage 1 — Prove same-host isolation
+## Stage 1 — Reproduce the Linux browser flow under isolation
 
-1. Inventory the target Linux host. Check CPU features, GPU render node and driver, RAM, free disk, cgroup v2 controllers, rootless Podman, Flatpak, and user-service persistence after logout. Run the stable Mocktail Flatpak in a normal host graphical session and join the target place. Capture the renderer, join time, and player identity.
-2. Bring up one rootless container with its own home volume, runtime directory, D-Bus session, and headless Wayland compositor. Pass through the required GPU device and verify the renderer **inside the client environment**. Use the same Flatpak build as the host baseline. Test sandbox startup and first-run APK download, then verify interactive sign-in and a manual join. Separately test how to open the target place from SSH and record the exact working invocation. If only the manual join succeeds, leave CLI place launch pending.
-3. Sign in through a temporary local view, close it, launch the place from SSH, and confirm membership from a second player's roster or an owned test server. Disconnect SSH, reconnect, and repeat after a container restart. Confirm that the same account remains signed in.
-4. Start a second container with distinct volumes, sockets, and account credentials. Join both to the same server where possible. Verify both user IDs independently. Send input to A, stop A, and restart A while watching B. Inspect effective cgroups and GPU use to catch helpers escaping the container budget.
-5. Save a two-account result with symptoms and relevant redacted logs for each failure. If nested sandboxing or graphics blocks the container route, test one account per lightweight VM with a working virtual or passed-through GPU and repeat the same checks. If only separate hosts pass, deliver a one-worker-per-host backend and label single-host density unresolved.
+**1a. Record the working baseline.** On the tested Linux host, record the Chrome version, renderer, display backend, kernel, GPU driver, RAM, cgroup v2 controllers, rootless Podman version, and user-service persistence after logout. Capture the manual sequence from Creator Hub through the owned launcher to the target. Record the expected user ID, both place IDs, visible transitions, and elapsed time to independent roster confirmation. Use this run to diagnose differences in the worker environment.
 
-**Exit test:** Both distinct accounts join concurrently with the monitor disconnected, retain the correct profiles after restart, survive SSH logout, and can be controlled independently. A live container PID alone cannot pass this test.
+**1b. Automate one profile.** Put the image recipe in `worker/Containerfile`, startup in `worker/entrypoint.sh`, and the SSH probe in `scripts/probe-worker.sh`. Accept an account alias and target place ID.
 
-### Work items and evidence
+1. Start a rootless container with its own runtime directory, session bus, off-screen compositor, and persistent Chrome user data volume. Run regular Chrome with its sandbox enabled. Verify the renderer inside the worker and keep browser control private to it.
+2. Sign in through a temporary local view, verify the expected identity and entry access, then close the view. Use browser automation to open the configured page and activate the visible Play in Browser control. Record the working selectors and tab transitions. Avoid replaying temporary launch URLs.
+3. Set separate deadlines for browser startup, entry load, and target arrival. Report missing controls, login prompts, launcher errors, and unconfirmed arrival separately. Validate the owned route end to end and exercise direct launch on an eligible test experience.
+4. Disconnect SSH and verify target membership from another player or the target server. Reconnect, restart the container with the same volume, and repeat without a fresh login. Check that browser backgrounding or closing the view does not suspend gameplay.
 
-**1a. Establish the reference run.** Start with a Linux operator shell. Capture the outputs below in a local run directory. For a missing command, record the missing dependency. For missing render devices, inspect the host GPU setup before changing the worker image.
-
-```sh
-uname -r
-lscpu
-ls -l /dev/dri
-cat /sys/fs/cgroup/cgroup.controllers
-podman info
-flatpak info space.bigrat.mocktail
-loginctl show-user "$USER" -p Linger
-```
-
-If the stable package is missing, install it with `flatpak install flathub space.bigrat.mocktail`. Launch it with `flatpak run space.bigrat.mocktail` and let the first-run client download finish. For startup failures inspect `~/.var/app/space.bigrat.mocktail/.local/state/mocktail/logs/latest.log` under the relevant worker's home. Record the failing step and a redacted diagnostic. [Installation](https://github.com/komaruworld/mocktail#install-with-flatpak) · [Log locations](https://github.com/komaruworld/mocktail/blob/main/FAQ.md#where-can-i-find-logs-for-a-bug-report)
-
-Have the operator sign in to the normal client. Record the place ID, time from launch request to observed join, and which account appeared in the roster. Keep this run as the comparison when diagnosing a failed container launch.
-
-**1b. Build the smallest working image.** Put the image recipe in `worker/Containerfile`, session startup in `worker/entrypoint.sh`, and the reproducible host invocation in `scripts/probe-worker.sh`. Give the probe an account alias and place ID. Start the private runtime directory and D-Bus session first, then the compositor and Mocktail. At each step probe the resulting socket or service and impose a startup deadline. Print the failing component on timeout. Verify GPU rendering, launch-link delivery, and interactive login separately. For example, a player that opens its home screen but never joins calls for checking whether the launch request reached the client and whether it identified the correct place before changing graphics settings.
+**Exit test after 1c.** Both accounts reach the requested destination concurrently, survive SSH logout, retain their identities across restarts, and accept independent controls. Record any failure against the manual baseline in `docs/compatibility.md`.
 
 **1c. Repeat with two profiles.** Label the workers A and B. Record each alias, expected user ID, container ID, volume name, display socket, and observed user ID. Verify A then B, stop A, verify B in the roster again, then recreate A from its own volume. Keep a redacted results table with one row per step in `docs/compatibility.md`. Mark an unrun case as pending. If both clients return the same user ID, compare profile mount sources and login sessions before running isolation tests again.
 
@@ -80,7 +70,7 @@ rbxctl action alice jump
 rbxctl stop alice
 ```
 
-Store account alias, expected Roblox user ID, volume reference, desired state, place ID, resource profile, and current operation ID. Separate process state from game state in status. For example, a running worker can have game state joining, in-game, disconnected, or unknown. Show the last observation and its timestamp. On worker recreation assign a fresh generation identifier so a delayed event from an old worker cannot mark its replacement healthy.
+Store account alias, expected Roblox user ID, volume reference, desired state, route, entry and target place IDs, resource profile, and current operation ID. Separate process state from game state in status. For example, a running worker can have game state opening, in-launcher, teleporting, in-game, disconnected, or unknown. Show the last observation and its timestamp. On worker recreation assign a fresh generation identifier so a delayed event from an old worker cannot mark its replacement healthy.
 
 Serialize mutations per account. Repeating a start with the same parameters should return the existing operation. Conflicting start parameters should produce an explicit conflict. Commit a stop request before cancelling joins, actions, or retries. On supervisor restart, discover labelled containers, reconcile against SQLite, and report unrecognized workers for inspection. On partial startup failure, clean up only the disposable resources owned by that operation.
 
@@ -99,19 +89,19 @@ Serialize mutations per account. Repeating a start with the same parameters shou
 | Daemon exits after worker creation but before recording its ID | Restart discovers the worker by account and generation labels and adopts it once |
 | An old worker emits a delayed joined event | Its event cannot change the replacement worker's status |
 
-**2c. Connect the real backend.** Implement the proven probe sequence in `internal/worker`. Pass arguments individually to Podman, label every owned container, and distinguish disposable runtime storage from the persistent profile. Implement `login` as exclusive access to that profile and instruct the operator how to open and close its temporary view. Implement `doctor` from the Stage 1 checks. Run `go test ./...` locally, then repeat start, status, stop, and daemon restart with the real worker. Wire the action command to the live driver in 5a. Until then return a clear unsupported result.
+**2c. Connect the real backend.** Implement the proven probe sequence in `internal/worker`. Pass arguments individually to Podman, label every owned container, and distinguish disposable runtime storage from the persistent profile. Implement `login` as exclusive access to that profile and instruct the operator how to open and close its temporary view. Have `doctor` check route mappings and Stage 1 dependencies. Test missing entry access, wrong destinations, and stop during teleport. Run `go test ./...` locally, then repeat start, status, stop, and daemon restart with the real worker. Wire the action command to the live driver in 5a. Until then return a clear unsupported result.
 
 ## Stage 3 — Observe game presence and recover
 
 Use an owned test place for ground truth. Log server join/leave events with user ID, server job ID, and timestamp. For external experiences, evaluate client-visible join and disconnect cues against a manual roster observation. Version any parser or UI detector with the runtime. Expire stale evidence and show unknown when membership cannot be established. Track process uptime, confirmed session duration, and reconnect count separately.
 
-Classify failures as client exit, display failure, network loss, observed idle disconnect, login required, or unknown. Retry transient failures with capped exponential backoff, jitter, and a host-wide launch limit. Pause on authentication prompts or repeated failures. Preserve the reason for the preceding session ending, including when a rejoin succeeds.
+Pause on missing creator access or destination denial. Retry transient teleport failures through the original route. Classify other failures as browser exit, display failure, network loss, observed idle disconnect, login required, or unknown. Retry transient failures with capped exponential backoff, jitter, and a host-wide launch limit. Pause on authentication prompts or repeated failures. Preserve the reason for the preceding session ending, including when a rejoin succeeds.
 
 **Exit test:** Kill a worker, interrupt networking, invalidate a test login, leave one client idle, and restart the supervisor. Confirm each case produces an accurate status or unknown, a bounded recovery decision, and an auditable event sequence.
 
 ### Observation and recovery tasks
 
-**3a. Define evidence before writing a detector.** In `internal/observer`, define an observation with account, generation, timestamp, source, event kind, and optional place and server IDs. Have an owned test place periodically report its current roster in addition to logging joins and leaves. For external experiences, collect short redacted examples of the cues actually visible on the tested client. Turn those into fixtures for joined, disconnected, login screen, and unrecognized screen. A join must match the expected account and target whenever that evidence is available. Expose evidence limitations in status. Define expiry relative to the sampling period, initially three missed samples. Test expiry with a fake clock.
+**3a. Define evidence before writing a detector.** In `internal/observer`, define an observation with account, generation, timestamp, source, event kind, and optional place and server IDs. Have an owned test place periodically report its current roster in addition to logging joins and leaves. For external experiences, collect short redacted examples of the cues actually visible on the tested client. Turn those into fixtures for joined, disconnected, login screen, and unrecognized screen. Require evidence matching both account and target for in-game status. Test launcher-only, failed teleport, wrong-place, and successful arrival fixtures. Expose evidence limitations in status. Define expiry relative to the sampling period, initially three missed samples. Test expiry with a fake clock.
 
 **3b. Bind retries to current intent.** Give each account one pending retry timer. As an initial policy, retry transient errors after roughly 5, 10, 20, and 40 seconds with jitter, then pause for operator inspection. Check desired state and generation immediately before each launch. A login prompt triggers a login-required status and pauses retries. Test a network loss and a stop during backoff. Inspect the event history to verify that a later successful join retains the previous loss and its timestamp.
 
@@ -126,7 +116,7 @@ Classify failures as client exit, display failure, network loss, observed idle d
 
 ### Measurement and tuning tasks
 
-**4a. Collect comparable samples.** Implement `scripts/bench` with a run ID, profile, account count, and sampling interval. Start with five-second samples from the worker cgroup and host. Write rows with timestamp, account, phase, CPU usage delta, throttled time delta, current memory, OOM counter delta, available host memory, and available GPU metrics. Record units in column names. Mark unavailable GPU readings as missing. Keep separate event rows for launch requested, join confirmed, action sent, and action observed. Calculate latencies from matched events and count missing completions as failures. Capture host idle usage first, then one cold launch and a settled session. Collect repeated joins before reporting a percentile and include the sample count.
+**4a. Collect comparable samples.** Implement `scripts/bench` with a run ID, profile, account count, and sampling interval. Start with five-second samples from the worker cgroup and host. Write rows with timestamp, account, phase, CPU usage delta, throttled time delta, current memory, OOM counter delta, available host memory, and available GPU metrics. Record units in column names. Mark unavailable GPU readings as missing. Keep separate event rows for launch requested, launcher observed, teleport started when observable, target join confirmed, action sent, and action observed. Calculate latencies from matched events and count missing completions as failures. Capture host idle usage first, then one cold launch and a settled session. Collect repeated joins before reporting a percentile and include the sample count.
 
 **4b. Find the sustainable count after 5b passes.** Start with the baseline settings, change one control, and repeat the same workload. Implement admission in `internal/supervisor` so queued and launching workers both have explicit states and an admitted launch reserves capacity before starting. Release that reservation on failed startup or confirmed stop. At the first failing concurrency, inspect which metric changed: rising throttled time suggests a CPU limit, OOM events indicate memory exhaustion, and rising action latency with GPU saturation suggests rendering pressure. Repeat the previous passing count twice, including a replacement launch. Save results in `docs/capacity.md` with columns for host, runtime, profile, accounts, join/action p95 and sample counts, losses, OOMs, and limiting resource. Use the two-hour soak to confirm the selected production limit.
 
@@ -134,7 +124,7 @@ Classify failures as client exit, display failure, network loss, observed idle d
 
 Roblox documents automatic disconnection after at least 20 minutes of inactivity. Its client-side Idled event reports idle time and stops firing when activity resumes. Whether an action delivered through an off-screen compositor registers as activity in a particular live client needs an end-to-end test. [Roblox Player.Idled](https://create.roblox.com/docs/reference/engine/classes/Player#Idled)
 
-1. Implement a manual action first. In a test place with a clear landing area, deliver a bounded jump press/release to one account's game surface. Confirm the character jumps through an independent observation, then repeat with two accounts and verify only the intended character moves. Refuse delivery when focus belongs to login, chat, a menu, or an unknown surface.
+1. Implement a manual action first. In a test place with a clear landing area, deliver a bounded jump press/release to one account's game surface. Confirm the character jumps through an independent observation, then repeat with two accounts and verify only the intended character moves. Refuse delivery when focus belongs to browser chrome, Creator Hub, the launcher, login, chat, a menu, or an unknown surface.
 2. Add an opt-in per-account activity schedule with a named action, interval, and place ID. Start with one jump every ten minutes as a test hypothesis. Arm only after a confirmed join to the configured place. Pause on stale presence, focus loss, teleport, or disconnect. Cancel pending inputs on stop and avoid replaying overdue actions after suspension.
 3. In an owned test place, record idle notifications, observed jumps, and server membership. Run two accounts side by side for 60 minutes, one scheduled and one idle. Swap their roles on a second run. Record whether the idle control disconnects, whether activity resets the idle signal, and whether the active account stays in the same server continuously. Disable automatic rejoin for this experiment.
 4. Repeat at the proposed density limit and in the intended experience where observations are available. If input is delivered but the client still times out, report the result and keep recovery as a separate capability. If the control also stays connected, repeat before attributing the outcome to the schedule.
@@ -155,7 +145,7 @@ Ship the CLI and supervisor, versioned worker image recipe, systemd unit, exampl
 
 ### Delivery tasks
 
-**6a. Make setup repeatable.** Put the user service in `deploy/systemd/` and the tested operator commands in `README.md`. Document the actual image build, service installation, GPU access, first login, enable/disable activity, and status checks from a clean run. Show a minimal status example with worker state and evidence age. Keep installation and profile removal separate so upgrades preserve login data.
+**6a. Make setup repeatable.** Put the user service in `deploy/systemd/` and the tested operator commands in `README.md`. Document the actual image build, service installation, Chrome setup, launcher publishing, creator permissions, destination mappings, first login, enable/disable activity, and status checks from a clean run. Show a minimal status example with worker state and evidence age. Keep installation and profile removal separate so upgrades preserve login data.
 
 **6b. Run the release rehearsal.** Use two disposable test profiles and the measured resource configuration. Record each release check above as passed, failed, or pending with its evidence. Include a deliberate daemon restart and confirm that queued, running, and stopped accounts reconcile correctly. Exercise a runtime update on one account and verify the other account's membership before extending it. Publish capacity only for configurations that completed the soak.
 
