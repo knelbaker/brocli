@@ -15,7 +15,43 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// Log only the host and status. Join URLs and headers can contain secrets.
+// Check the browser cookie independently of the Go HTTP client's lookup.
+func checkBrowserAccount(parent context.Context) {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	const endpoint = "https://users.roblox.com/v1/users/authenticated"
+	resp, err := chromedp.Run(ctx, chromedp.NavigateResponse(endpoint))
+	if err != nil || resp == nil || resp.URL != endpoint {
+		fmt.Println("Browser account: check inconclusive")
+		return
+	}
+	if resp.Status != 200 {
+		fmt.Printf("Browser account: HTTP %d\n", resp.Status)
+		return
+	}
+	name, err := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.parse(document.body.innerText).name`))
+	if err != nil || name == "" {
+		fmt.Println("Browser account: HTTP 200, username unavailable")
+		return
+	}
+	fmt.Printf("Browser account: %q\n", name)
+}
+
+// Only print known route components. URLs can contain launch credentials.
+func routeLabel(u *url.URL) string {
+	label := u.Hostname()
+	for _, part := range strings.Split(u.Path, "/") {
+		switch part {
+		case "login", "games", "start", "home", "challenge", "error", "request-error",
+			"web-play", "webplay", "gamejoin", "join-game", "authentication-ticket",
+			"multiget-place-details", "playability-status", "permissions", "presence",
+			"favorites", "votes", "recommendations", "user-settings", "user-agreements":
+			label += "/" + part
+		}
+	}
+	return label
+}
+
 func watchLaunch(ctx context.Context) {
 	frames := chromedp.Events(ctx, page.FrameNavigated)
 	go func() {
@@ -30,11 +66,7 @@ func watchLaunch(ctx context.Context) {
 			if err != nil || u.Hostname() == "" {
 				continue
 			}
-			label := u.Hostname()
-			if strings.HasPrefix(u.Path, "/login") {
-				label += " (login page)"
-			}
-			fmt.Fprintln(os.Stderr, "Page navigation:", label)
+			fmt.Fprintln(os.Stderr, "Page navigation:", routeLabel(u))
 		}
 	}()
 
@@ -50,7 +82,7 @@ func watchLaunch(ctx context.Context) {
 			}
 			u, err := url.Parse(r.URL)
 			if err == nil && (u.Hostname() == "roblox.com" || strings.HasSuffix(u.Hostname(), ".roblox.com")) {
-				fmt.Fprintf(os.Stderr, "Roblox request: HTTP %d from %s (%s)\n", r.Status, u.Hostname(), event.Type)
+				fmt.Fprintf(os.Stderr, "Roblox request: HTTP %d from %s (%s)\n", r.Status, routeLabel(u), event.Type)
 			}
 		}
 	}()

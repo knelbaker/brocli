@@ -99,7 +99,8 @@ func run(parent context.Context, args []string) error {
 			return errors.New("--headed requires a display. Run from a terminal in your Linux desktop session")
 		}
 		opts = append(opts, chromedp.VisibleWindow)
-	} else if os.Getenv("DISPLAY") == "" {
+	}
+	if (!headed && os.Getenv("DISPLAY") == "") || os.Getenv("BROCLI_VULKAN_ANGLE") == "1" {
 		opts = append(opts, chromedp.Flag("use-angle", "vulkan"))
 	}
 	alloc, release := chromedp.NewExecAllocator(parent, opts...)
@@ -109,14 +110,14 @@ func run(parent context.Context, args []string) error {
 	if err := chromedp.Do(ctx); err != nil {
 		return fmt.Errorf("cannot start Chrome or Chromium: %w", err)
 	}
+	if err := setSession(ctx, token); err != nil {
+		return err
+	}
 	if headed {
+		checkBrowserAccount(ctx)
 		watchLaunch(ctx)
 	}
 	load, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	if err := setSession(load, token); err != nil {
-		return err
-	}
 	resp, err := chromedp.Run(load, chromedp.NavigateResponse(url))
 	cancel()
 	var loadErr error

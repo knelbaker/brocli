@@ -26,9 +26,11 @@ const webGPUProbe = `(async () => {
 	} catch {
 		return "unavailable (device creation failed)";
 	}
-	if (adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter)
-		return "ready (fallback adapter)";
-	return "ready (device created)";
+	const info = adapter.info;
+	const fallback = info?.isFallbackAdapter ?? adapter.isFallbackAdapter;
+	const details = [info?.vendor, info?.architecture].filter(Boolean).join(" ");
+	return (fallback ? "ready (fallback adapter)" : "ready (device created)") +
+		(details ? " — " + details : "");
 })()`
 
 func checkWebGPU(parent context.Context) error {

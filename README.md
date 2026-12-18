@@ -40,7 +40,9 @@ Check for redirects, sign-in prompts, or a Play button. Press F12 to inspect
 the Console. Avoid sharing cookies, request headers, or full redirect URLs.
 An SSH session without a graphical display cannot show the window.
 
-In headed mode the terminal reports top-level navigations, HTTP errors from
+Headed mode first visits the authenticated-user endpoint in Chromium.
+Compare `Browser account` with `Username` from the separate Go request.
+The terminal reports top-level navigations, HTTP errors from
 Roblox hosts, and changes to the Chromium GPU process ID. Repeated navigation
 can indicate a reload loop. A GPU process restart can indicate a driver issue.
 An HTTP error may come from an unrelated resource, so check the timing against
@@ -66,3 +68,6 @@ If WebGPU is unavailable, open `chrome://gpu` in a new tab of the same
 headed browser. Check **Graphics Feature Status** and **Problems Detected**.
 If no compatible adapter is available, check whether the same Linux user
 can see a Vulkan device with `vulkaninfo --summary`.
+If Chromium picks a fallback adapter, compare the same headed launch with
+`BROCLI_VULKAN_ANGLE=1` to select Vulkan for ANGLE. This does not force a
+specific WebGPU adapter. Compare the vendor shown on the WebGPU line.
