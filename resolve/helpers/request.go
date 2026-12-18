@@ -1,0 +1,102 @@
+package helpers
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+type Resolver struct {
+	TokenFile string
+	transport http.RoundTripper
+}
+
+func (r *Resolver) post(ctx context.Context, endpoint string, payload any) (map[string]any, error) {
+	path := r.TokenFile
+	if path == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, errors.New("specify a session file with --token")
+		}
+		path = filepath.Join(home, ".config", "brocli", "account.token")
+	}
+	token, err := ReadToken(path)
+	if err != nil {
+		return nil, fmt.Errorf("%w (use --token FILE before the ID)", err)
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	var csrf string
+	client := http.Client{Transport: r.transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	for attempt := 0; attempt < 2; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.AddCookie(&http.Cookie{Name: ".ROBLOSECURITY", Value: token})
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", "brocli/resolver")
+		req.Header.Set("Referer", "https://www.roblox.com/")
+
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "https://www.roblox.com")
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, errors.New("could not contact Roblox")
+		}
+		data, readErr := io.ReadAll(io.LimitReader(res.Body, (4<<20)+1))
+		res.Body.Close()
+		if readErr != nil || len(data) > 4<<20 {
+			return nil, errors.New("could not read Roblox response or response exceeds 4 MiB")
+		}
+		if res.StatusCode == 403 && attempt == 0 && res.Header.Get("X-CSRF-Token") != "" {
+			csrf = res.Header.Get("X-CSRF-Token")
+			continue
+		}
+		if res.StatusCode < 200 || res.StatusCode >= 300 {
+			return nil, fmt.Errorf("Roblox returned HTTP %d for %s (check session, account access, and rate limits)", res.StatusCode, req.URL.Path)
+		}
+		return decodeObject(data)
+	}
+	return nil, errors.New("Roblox rejected the CSRF token")
+}
+
+func decodeObject(data []byte) (map[string]any, error) {
+	var result map[string]any
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber() // Preserve IDs beyond JavaScript's integer precision.
+	if err := d.Decode(&result); err != nil || result == nil {
+		return nil, errors.New("Roblox returned an invalid JSON object")
+	}
+	return result, nil
+}
+
+func textField(object map[string]any, names ...string) string {
+	for _, name := range names {
+		switch value := object[name].(type) {
+		case string:
+			if value != "" {
+				return value
+			}
+		case json.Number:
+			return value.String()
+		}
+	}
+	return ""
+}
