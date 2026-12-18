@@ -3,7 +3,7 @@
 Open Roblox Web Play in a temporary headless browser on Linux.
 
 ```sh
-brocli <placeid> <token-file>
+brocli [--headed] <placeid> <token-file>
 ```
 
 Install Chrome or Chromium and run as a regular user. To build from source
@@ -25,3 +25,17 @@ in the foreground until you press Ctrl+C. After loading the page, brocli
 uses the same token to look up the Roblox username and requested place name.
 If a lookup fails, it prints a diagnostic and keeps the browser open.
 These details do not confirm an in-game join or track teleports.
+
+## Inspect a launch
+
+From a terminal on your Linux desktop, run
+
+```sh
+./brocli --headed 78793186308172 ~/.config/brocli/account.token
+```
+
+This opens a visible browser using the same cookie and start URL. The
+window stays open even if navigation times out or returns an HTTP error.
+Check for redirects, sign-in prompts, or a Play button. Press F12 to inspect
+the Console. Avoid sharing cookies, request headers, or full redirect URLs.
+An SSH session without a graphical display cannot show the window.

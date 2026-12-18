@@ -66,8 +66,12 @@ func setSession(ctx context.Context, token string) error {
 }
 
 func run(parent context.Context, args []string) error {
+	headed := len(args) > 0 && args[0] == "--headed"
+	if headed {
+		args = args[1:]
+	}
 	if len(args) != 2 {
-		return errors.New("usage: brocli <placeid> <token-file>")
+		return errors.New("usage: brocli [--headed] <placeid> <token-file>")
 	}
 	url, err := startURL(args[0])
 	if err != nil {
@@ -79,12 +83,18 @@ func run(parent context.Context, args []string) error {
 	}
 
 	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.Flag("no-sandbox", false))
+	if headed {
+		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+			return errors.New("--headed requires a display. Run from a terminal in your Linux desktop session")
+		}
+		opts = append(opts, chromedp.VisibleWindow)
+	}
 	alloc, release := chromedp.NewExecAllocator(parent, opts...)
 	defer release()
 	ctx, closeBrowser := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
 	defer closeBrowser()
 	if err := chromedp.Do(ctx); err != nil {
-		return fmt.Errorf("cannot start headless Chrome or Chromium: %w", err)
+		return fmt.Errorf("cannot start Chrome or Chromium: %w", err)
 	}
 	load, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -92,16 +102,28 @@ func run(parent context.Context, args []string) error {
 		return err
 	}
 	resp, err := chromedp.Run(load, chromedp.NavigateResponse(url))
-	if err != nil || resp == nil {
-		return errors.New("could not load Roblox Web Play within 60 seconds")
+	cancel()
+	var loadErr error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		loadErr = errors.New("Web Play timed out after 60 seconds")
+	case err != nil || resp == nil:
+		loadErr = errors.New("could not load Roblox Web Play")
+	case resp.Status >= 400:
+		loadErr = fmt.Errorf("Roblox returned HTTP %d", resp.Status)
+	default:
+		fmt.Printf("Web Play page loaded (HTTP %d).\n", resp.Status)
 	}
-	if resp.Status >= 400 {
-		return fmt.Errorf("Roblox returned HTTP %d", resp.Status)
+	if loadErr != nil {
+		if !headed {
+			return loadErr
+		}
+		fmt.Fprintln(os.Stderr, "brocli:", loadErr)
 	}
-	fmt.Println("Opened Web Play in a headless browser. Press Ctrl+C to close.")
+	fmt.Println("Press Ctrl+C to close the browser.")
 	printDetails(ctx, token, args[0])
 	<-ctx.Done()
-	if parent.Err() == nil {
+	if parent.Err() == nil && !headed {
 		return errors.New("browser closed unexpectedly")
 	}
 	return nil
