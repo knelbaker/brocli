@@ -40,6 +40,12 @@ Check for redirects, sign-in prompts, or a Play button. Press F12 to inspect
 the Console. Avoid sharing cookies, request headers, or full redirect URLs.
 An SSH session without a graphical display cannot show the window.
 
+In headed mode the terminal reports top-level navigations, HTTP errors from
+Roblox hosts, and changes to the Chromium GPU process ID. Repeated navigation
+can indicate a reload loop. A GPU process restart can indicate a driver issue.
+An HTTP error may come from an unrelated resource, so check the timing against
+the failure in the window.
+
 ## WebGPU on Linux
 
 Every launch requests GPU acceleration, Vulkan, and experimental WebGPU

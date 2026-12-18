@@ -87,6 +87,8 @@ func run(parent context.Context, args []string) error {
 		chromedp.Flag("enable-gpu", true),
 		// Keep chromedp's default features when adding Vulkan.
 		chromedp.Flag("enable-features", "NetworkService,NetworkServiceInProcess,Vulkan"),
+		// Keep Vulkan available without presenting through a Vulkan swapchain.
+		chromedp.Flag("disable-vulkan-surface", true),
 	)
 	if os.Getenv("BROCLI_UNSAFE_WEBGPU") != "0" {
 		fmt.Fprintln(os.Stderr, "Warning: experimental WebGPU enabled. Chromium may allow blocked adapters.")
@@ -106,6 +108,9 @@ func run(parent context.Context, args []string) error {
 	defer closeBrowser()
 	if err := chromedp.Do(ctx); err != nil {
 		return fmt.Errorf("cannot start Chrome or Chromium: %w", err)
+	}
+	if headed {
+		watchLaunch(ctx)
 	}
 	load, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
