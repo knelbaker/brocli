@@ -1,14 +1,17 @@
 package main
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,22 +37,74 @@ func startURL(place string) (string, error) {
 	return "https://play.roblox.com/games/start?placeId=" + place, nil
 }
 
-func readToken(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", errors.New("cannot open token file")
+type account struct {
+	line  int
+	token string
+}
+
+func readAccounts(r io.Reader) ([]account, error) {
+	var accounts []account
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 4102), 4102) // Allow a BOM and CRLF around a 4096-byte token.
+	line := 0
+	for scanner.Scan() {
+		line++
+		value := scanner.Text()
+		if line == 1 {
+			value = strings.TrimPrefix(value, "\ufeff")
+		}
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		cookie := http.Cookie{Name: ".ROBLOSECURITY", Value: value}
+		if len(value) > 4096 || strings.HasPrefix(value, ".ROBLOSECURITY=") || strings.Contains(value, " ") || cookie.Valid() != nil {
+			return nil, fmt.Errorf("line %d: expected a raw .ROBLOSECURITY value of at most 4096 bytes", line)
+		}
+		accounts = append(accounts, account{line: line, token: value})
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, 4097))
-	if err != nil || len(data) > 4096 {
-		return "", errors.New("cannot read token file or file exceeds 4096 bytes")
+	if scanner.Err() != nil {
+		return nil, fmt.Errorf("cannot read line %d or token too long", line+1)
 	}
-	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
-	token := bytes.TrimSpace(data)
-	if len(token) == 0 || bytes.ContainsAny(token, ";\r\n\t ") || bytes.HasPrefix(token, []byte(".ROBLOSECURITY=")) {
-		return "", errors.New("file must contain only the raw .ROBLOSECURITY value")
+	if len(accounts) == 0 {
+		return nil, errors.New("token file contains no accounts")
 	}
-	return string(token), nil
+	return accounts, nil
+}
+
+type sessionLog struct {
+	out, err *log.Logger
+}
+
+func launchAll(ctx context.Context, accounts []account, launch func(context.Context, string, sessionLog) error) error {
+	results := make(chan error, len(accounts))
+	for _, a := range accounts {
+		go func() {
+			prefix := ""
+			if len(accounts) > 1 {
+				prefix = fmt.Sprintf("[line %d] ", a.line)
+			}
+			logs := sessionLog{log.New(os.Stdout, prefix, 0), log.New(os.Stderr, prefix, 0)}
+			err := launch(ctx, a.token, logs)
+			if ctx.Err() != nil {
+				err = nil
+			}
+			if err != nil {
+				logs.err.Println("brocli:", err)
+			}
+			results <- err
+		}()
+	}
+	failed := 0
+	for range accounts {
+		if <-results != nil {
+			failed++
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d browser sessions failed", failed, len(accounts))
+	}
+	return nil
 }
 
 func setSession(ctx context.Context, token string) error {
@@ -77,7 +132,12 @@ func run(parent context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	token, err := readToken(args[1])
+	file, err := os.Open(args[1])
+	if err != nil {
+		return errors.New("cannot open token file")
+	}
+	accounts, err := readAccounts(file)
+	file.Close()
 	if err != nil {
 		return err
 	}
@@ -86,6 +146,13 @@ func run(parent context.Context, args []string) error {
 		return errors.New("--headed requires a display. Run from a terminal in your Linux desktop session")
 	}
 	opts := browserOptions(headed)
+	fmt.Printf("Launching %d browser(s). Press Ctrl+C to close all.\n", len(accounts))
+	return launchAll(parent, accounts, func(ctx context.Context, token string, logs sessionLog) error {
+		return logs.runBrowser(ctx, token, args[0], url, headed, opts)
+	})
+}
+
+func (logs sessionLog) runBrowser(parent context.Context, token, placeID, url string, headed bool, opts []chromedp.ExecAllocatorOption) error {
 	alloc, release := chromedp.NewExecAllocator(parent, opts...)
 	defer release()
 	ctx, closeBrowser := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
@@ -97,8 +164,8 @@ func run(parent context.Context, args []string) error {
 		return err
 	}
 	if headed {
-		checkBrowserAccount(ctx)
-		watchLaunch(ctx)
+		logs.checkBrowserAccount(ctx)
+		logs.watchLaunch(ctx)
 	}
 	load, cancel := context.WithTimeout(ctx, 60*time.Second)
 	resp, err := chromedp.Run(load, chromedp.NavigateResponse(url))
@@ -112,21 +179,20 @@ func run(parent context.Context, args []string) error {
 	case resp.Status >= 400:
 		loadErr = fmt.Errorf("Roblox returned HTTP %d", resp.Status)
 	default:
-		fmt.Printf("Web Play page loaded (HTTP %d).\n", resp.Status)
+		logs.out.Printf("Web Play page loaded (HTTP %d).\n", resp.Status)
 	}
 	if loadErr != nil {
 		if !headed {
 			return loadErr
 		}
-		fmt.Fprintln(os.Stderr, "brocli:", loadErr)
+		logs.err.Println("brocli:", loadErr)
 	}
 	if !headed {
-		if err := checkWebGPU(ctx); err != nil {
+		if err := logs.checkWebGPU(ctx); err != nil {
 			return err
 		}
 	}
-	fmt.Println("Press Ctrl+C to close the browser.")
-	printDetails(ctx, token, args[0])
+	logs.printDetails(ctx, token, placeID)
 	<-ctx.Done()
 	if parent.Err() == nil && !headed {
 		return errors.New("browser closed unexpectedly")

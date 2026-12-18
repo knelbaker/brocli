@@ -1,6 +1,6 @@
 # brocli
 
-Open Roblox Web Play in a temporary headless browser on Linux.
+Open Roblox Web Play in a separate temporary browser for each account on Linux.
 
 ```sh
 brocli [--headed] <placeid> <token-file>
@@ -9,19 +9,22 @@ brocli [--headed] <placeid> <token-file>
 Install Chrome or Chromium and run as a regular user. To build from source
 with Go 1.25 or later, run `go build -o brocli ./cmd/brocli`.
 
-Save your own account's raw `.ROBLOSECURITY` cookie value in a private
-plain text file outside the repository. Include only the value, without
-the cookie name or quotes. A trailing newline is fine. Treat the file
-like a password.
+Save one raw `.ROBLOSECURITY` cookie value per line in a private text file
+outside the repository. Use accounts you control. Omit the cookie name
+and quotes. Single-token files still work. Blank lines are ignored.
+Treat this file like a password.
 
 ```sh
-chmod 600 ~/.config/brocli/account.token
-./brocli 123456789 ~/.config/brocli/account.token
+chmod 600 ~/.config/brocli/accounts.token
+./brocli 123456789 ~/.config/brocli/accounts.token
 ```
 
-Each invocation sets the session cookie in a fresh browser profile and opens
-`https://play.roblox.com/games/start?placeId=<placeid>`. The command stays
-in the foreground until you press Ctrl+C. After loading the page, brocli
+brocli checks the file format before launching any browsers. Each nonblank
+line starts a separate Chrome instance with a fresh profile for the same
+place. All instances start concurrently, so plan for their combined memory
+and GPU use. With multiple accounts, messages include the file line number.
+A browser failure leaves other sessions running. Press Ctrl+C to close all
+remaining browsers. After loading the page, each session
 uses the same token to look up the Roblox username and requested place name.
 If a lookup fails, it prints a diagnostic and keeps the browser open.
 These details do not confirm an in-game join or track teleports.

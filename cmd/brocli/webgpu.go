@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -37,7 +36,7 @@ const webGPUProbe = `(async () => {
 		(details ? " — " + details : "");
 })()`
 
-func checkWebGPU(parent context.Context) error {
+func (logs sessionLog) checkWebGPU(parent context.Context) error {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	status, err := chromedp.Run(ctx, chromedp.Evaluate[string](webGPUProbe, chromedp.EvalAwaitPromise))
@@ -45,14 +44,14 @@ func checkWebGPU(parent context.Context) error {
 		status = "unknown (probe timed out or page changed)"
 	}
 	if !strings.HasPrefix(status, "ready (") {
-		reportHeadlessGPU(parent)
+		logs.reportHeadlessGPU(parent)
 		return fmt.Errorf("WebGPU required for Web Play: %s", status)
 	}
-	fmt.Println("WebGPU:", status)
+	logs.out.Println("WebGPU:", status)
 	return nil
 }
 
-func reportHeadlessGPU(parent context.Context) {
+func (logs sessionLog) reportHeadlessGPU(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	info, err := chromedp.CallBrowser(ctx, systeminfo.GetInfo, cdp.Empty{})
@@ -67,9 +66,9 @@ func reportHeadlessGPU(parent context.Context) {
 		Vulkan string `json:"vulkan"`
 	}
 	if json.Unmarshal(info.GPU.AuxAttributes, &attrs) == nil {
-		fmt.Fprintf(os.Stderr, "Headless GL renderer: %q\n", attrs.Renderer)
+		logs.err.Printf("Headless GL renderer: %q\n", attrs.Renderer)
 	}
 	if json.Unmarshal(info.GPU.FeatureStatus, &features) == nil {
-		fmt.Fprintf(os.Stderr, "Headless GPU status: WebGPU=%q Vulkan=%q\n", features.WebGPU, features.Vulkan)
+		logs.err.Printf("Headless GPU status: WebGPU=%q Vulkan=%q\n", features.WebGPU, features.Vulkan)
 	}
 }

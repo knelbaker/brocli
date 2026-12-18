@@ -38,24 +38,24 @@ func lookup(ctx context.Context, url, token string, result any) error {
 	return nil
 }
 
-func printDetails(ctx context.Context, token, placeID string) {
+func (logs sessionLog) printDetails(ctx context.Context, token, placeID string) {
 	var user struct{ Name string }
 	err := lookup(ctx, "https://users.roblox.com/v1/users/authenticated", token, &user)
 	if err != nil {
-		fmt.Printf("Username: unavailable (%v)\n", err)
+		logs.out.Printf("Username: unavailable (%v)\n", err)
 	} else if user.Name == "" {
-		fmt.Println("Username: unavailable (missing name)")
+		logs.out.Println("Username: unavailable (missing name)")
 	} else {
-		fmt.Printf("Username: %q\n", user.Name)
+		logs.out.Printf("Username: %q\n", user.Name)
 	}
 
 	var places []struct{ Name string }
 	err = lookup(ctx, "https://games.roblox.com/v1/games/multiget-place-details?placeIds="+placeID, token, &places)
 	if err != nil {
-		fmt.Printf("Requested place: %s (name unavailable, %v)\n", placeID, err)
+		logs.out.Printf("Requested place: %s (name unavailable, %v)\n", placeID, err)
 	} else if len(places) == 0 || places[0].Name == "" {
-		fmt.Printf("Requested place: %s (name unavailable)\n", placeID)
+		logs.out.Printf("Requested place: %s (name unavailable)\n", placeID)
 	} else {
-		fmt.Printf("Requested place: %q (%s)\n", places[0].Name, placeID)
+		logs.out.Printf("Requested place: %q (%s)\n", places[0].Name, placeID)
 	}
 }
