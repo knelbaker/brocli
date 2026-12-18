@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/chromedp/chromedp"
@@ -30,12 +31,16 @@ const webGPUProbe = `(async () => {
 	return "ready (device created)";
 })()`
 
-func reportWebGPU(parent context.Context) {
+func checkWebGPU(parent context.Context) error {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	status, err := chromedp.Run(ctx, chromedp.Evaluate[string](webGPUProbe, chromedp.EvalAwaitPromise))
 	if err != nil {
 		status = "unknown (probe timed out or page changed)"
 	}
+	if !strings.HasPrefix(status, "ready (") {
+		return fmt.Errorf("WebGPU required for Web Play: %s. Check chrome://gpu in --headed mode", status)
+	}
 	fmt.Println("WebGPU:", status)
+	return nil
 }

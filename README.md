@@ -42,19 +42,21 @@ An SSH session without a graphical display cannot show the window.
 
 ## WebGPU on Linux
 
-Both modes request GPU acceleration and Vulkan. Headless launches without
-an X display also select Vulkan for ANGLE. After a successful page load,
+Every launch requests GPU acceleration, Vulkan, and experimental WebGPU
+(`--enable-unsafe-webgpu`). This can bypass Chromium's WebGPU adapter
+blocklist for this browser instance. It does not change your regular browser
+settings or install GPU drivers. To disable the experimental flag, use
+`BROCLI_UNSAFE_WEBGPU=0 ./brocli 78793186308172 ~/.config/brocli/account.token`.
+
+Headless launches without an X display also select Vulkan for ANGLE.
+After a successful page load,
 brocli requests a WebGPU adapter and creates and releases a temporary device.
 `WebGPU: ready` confirms device creation on that page. It does not verify
 hardware acceleration or that Roblox selected WebGPU.
+If the device check fails or times out, headless mode exits with an error.
+Headed mode reports the error and keeps the window open for inspection.
 
 If WebGPU is unavailable, open `chrome://gpu` in a new tab of the same
 headed browser. Check **Graphics Feature Status** and **Problems Detected**.
-For Chromium builds that require experimental Linux WebGPU support, try
-
-```sh
-BROCLI_UNSAFE_WEBGPU=1 ./brocli --headed 78793186308172 ~/.config/brocli/account.token
-```
-
-This opt-in enables Chromium's experimental WebGPU flag for that launch.
-It can bypass WebGPU adapter safety checks. Use only for troubleshooting.
+If no compatible adapter is available, check whether the same Linux user
+can see a Vulkan device with `vulkaninfo --summary`.

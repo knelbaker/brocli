@@ -88,7 +88,7 @@ func run(parent context.Context, args []string) error {
 		// Keep chromedp's default features when adding Vulkan.
 		chromedp.Flag("enable-features", "NetworkService,NetworkServiceInProcess,Vulkan"),
 	)
-	if os.Getenv("BROCLI_UNSAFE_WEBGPU") == "1" {
+	if os.Getenv("BROCLI_UNSAFE_WEBGPU") != "0" {
 		fmt.Fprintln(os.Stderr, "Warning: experimental WebGPU enabled. Chromium may allow blocked adapters.")
 		opts = append(opts, chromedp.Flag("enable-unsafe-webgpu", true))
 	}
@@ -131,10 +131,15 @@ func run(parent context.Context, args []string) error {
 		}
 		fmt.Fprintln(os.Stderr, "brocli:", loadErr)
 	}
-	fmt.Println("Press Ctrl+C to close the browser.")
 	if loadErr == nil {
-		reportWebGPU(ctx)
+		if err := checkWebGPU(ctx); err != nil {
+			if !headed {
+				return err
+			}
+			fmt.Fprintln(os.Stderr, "brocli:", err)
+		}
 	}
+	fmt.Println("Press Ctrl+C to close the browser.")
 	printDetails(ctx, token, args[0])
 	<-ctx.Done()
 	if parent.Err() == nil && !headed {
