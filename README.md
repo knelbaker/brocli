@@ -39,3 +39,22 @@ window stays open even if navigation times out or returns an HTTP error.
 Check for redirects, sign-in prompts, or a Play button. Press F12 to inspect
 the Console. Avoid sharing cookies, request headers, or full redirect URLs.
 An SSH session without a graphical display cannot show the window.
+
+## WebGPU on Linux
+
+Both modes request GPU acceleration and Vulkan. Headless launches without
+an X display also select Vulkan for ANGLE. After a successful page load,
+brocli requests a WebGPU adapter and creates and releases a temporary device.
+`WebGPU: ready` confirms device creation on that page. It does not verify
+hardware acceleration or that Roblox selected WebGPU.
+
+If WebGPU is unavailable, open `chrome://gpu` in a new tab of the same
+headed browser. Check **Graphics Feature Status** and **Problems Detected**.
+For Chromium builds that require experimental Linux WebGPU support, try
+
+```sh
+BROCLI_UNSAFE_WEBGPU=1 ./brocli --headed 78793186308172 ~/.config/brocli/account.token
+```
+
+This opt-in enables Chromium's experimental WebGPU flag for that launch.
+It can bypass WebGPU adapter safety checks. Use only for troubleshooting.
