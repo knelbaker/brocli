@@ -21,5 +21,7 @@ chmod 600 ~/.config/brocli/account.token
 
 Each invocation sets the session cookie in a fresh browser profile and opens
 `https://play.roblox.com/games/start?placeId=<placeid>`. The command stays
-in the foreground until you press Ctrl+C. The startup message confirms a
-page load only. Roblox may still require sign-in or deny access to the game.
+in the foreground until you press Ctrl+C. After loading the page, brocli
+uses the same token to look up the Roblox username and requested place name.
+If a lookup fails, it prints a diagnostic and keeps the browser open.
+These details do not confirm an in-game join or track teleports.

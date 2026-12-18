@@ -98,7 +98,8 @@ func run(parent context.Context, args []string) error {
 	if resp.Status >= 400 {
 		return fmt.Errorf("Roblox returned HTTP %d", resp.Status)
 	}
-	fmt.Println("Opened Web Play for place", args[0], "in a headless browser. Press Ctrl+C to close.")
+	fmt.Println("Opened Web Play in a headless browser. Press Ctrl+C to close.")
+	printDetails(ctx, token, args[0])
 	<-ctx.Done()
 	if parent.Err() == nil {
 		return errors.New("browser closed unexpectedly")
