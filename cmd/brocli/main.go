@@ -163,6 +163,12 @@ func parseArgs(args []string) (launchConfig, error) {
 }
 
 func run(parent context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "--check-gpu" {
+		return checkGPU(parent, false)
+	}
+	if len(args) == 2 && ((args[0] == "--headed" && args[1] == "--check-gpu") || (args[1] == "--headed" && args[0] == "--check-gpu")) {
+		return checkGPU(parent, true)
+	}
 	cfg, err := parseArgs(args)
 	if err != nil {
 		return err
@@ -241,7 +247,7 @@ func (logs sessionLog) runBrowser(parent context.Context, token, placeID, url st
 		logs.err.Println("brocli:", loadErr)
 	}
 	if !headed {
-		if err := logs.checkWebGPU(ctx); err != nil {
+		if err := logs.checkWebGPU(ctx, os.Getenv("BROCLI_VULKAN_ANGLE") == "swiftshader"); err != nil {
 			return err
 		}
 	}
@@ -254,6 +260,10 @@ func (logs sessionLog) runBrowser(parent context.Context, token, placeID, url st
 }
 
 func browserOptions(headed bool) []chromedp.ExecAllocatorOption {
+	return graphicsOptions(baseOptions(headed), headed, os.Getenv("BROCLI_VULKAN_ANGLE"))
+}
+
+func baseOptions(headed bool) []chromedp.ExecAllocatorOption {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.Flag("no-sandbox", false), chromedp.Flag("enable-gpu", true))
 	if headed {
 		opts = append(opts, chromedp.VisibleWindow)
@@ -262,18 +272,46 @@ func browserOptions(headed bool) []chromedp.ExecAllocatorOption {
 		fmt.Fprintln(os.Stderr, "Warning: experimental WebGPU enabled. Chromium may allow blocked adapters.")
 		opts = append(opts, chromedp.Flag("enable-unsafe-webgpu", true))
 	}
-	switch os.Getenv("BROCLI_VULKAN_ANGLE") {
+	return opts
+}
+
+const defaultHeadlessBackend = "gles"
+
+func graphicsOptions(opts []chromedp.ExecAllocatorOption, headed bool, backend string) []chromedp.ExecAllocatorOption {
+	if !headed && backend == "" {
+		backend = defaultHeadlessBackend
+	}
+	switch backend {
 	case "0":
 		// Let Chromium choose the graphics backend.
-	case "1":
-		opts = append(opts, chromedp.Flag("use-angle", "vulkan"))
-	default:
+	case "swiftshader":
 		opts = append(opts,
 			chromedp.Flag("use-gl", "angle"),
 			chromedp.Flag("use-angle", "swiftshader"),
 			chromedp.Flag("use-vulkan", "swiftshader"),
 			chromedp.Flag("enable-features", "Vulkan"),
 		)
+	default:
+		opts = append(opts, chromedp.Flag("use-angle", "vulkan"))
+		if !headed {
+			if backend == "gles" {
+				// Request WebGPU compatibility mode through ANGLE's GLES API.
+				return append(opts, chromedp.Flag("use-webgpu-adapter", "opengles"),
+					chromedp.Flag("force-webgpu-compat", true))
+			}
+			if backend == "interop" {
+				// Keep Chromium's GL compositor while ANGLE uses Vulkan.
+				return append(opts, chromedp.Flag("enable-features", "NetworkService,NetworkServiceInProcess,ForceEnableWebGpuInterop"))
+			}
+			// ANGLE alone can use Vulkan while Chromium's WebGPU path stays off.
+			opts = append(opts,
+				chromedp.Flag("enable-features", "NetworkService,NetworkServiceInProcess,Vulkan"),
+				chromedp.Flag("disable-vulkan-surface", backend != "surface"),
+			)
+			if backend == "native" {
+				opts = append(opts, chromedp.Flag("use-vulkan", "native"))
+			}
+		}
 	}
 	return opts
 }
