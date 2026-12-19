@@ -115,33 +115,58 @@ func setSession(ctx context.Context, token string) error {
 	return nil
 }
 
-func run(parent context.Context, args []string) error {
-	const usage = "usage: brocli [--headed] <place-id> [<vip-invite>] <token-file>\n       brocli [--headed] --user <user-id> <token-file>"
+type launchConfig struct {
+	headed       bool
+	byUser       bool
+	id           string
+	vipServerURL string
+	tokenFile    string
+}
+
+func parseArgs(args []string) (launchConfig, error) {
+	const usage = "usage: brocli [--headed] [--vip-server-url <url>] <place-id> <token-file>\n       brocli [--headed] --user <user-id> <token-file>"
 	flags := flag.NewFlagSet("brocli", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	headed := flags.Bool("headed", false, "open a visible browser")
 	byUser := flags.Bool("user", false, "resolve a player's current server")
+	vipServerURL := flags.String("vip-server-url", "", "VIP server invite URL")
 	if err := flags.Parse(args); err != nil {
-		return errors.New(usage)
+		return launchConfig{}, errors.New(usage)
 	}
+	var vipSet bool
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "vip-server-url" {
+			vipSet = true
+		}
+	})
 	args = flags.Args()
-	if len(args) != 2 && (*byUser || len(args) != 3) {
-		return errors.New(usage)
+	if len(args) != 2 || (*byUser && vipSet) {
+		return launchConfig{}, errors.New(usage)
 	}
-	id := args[0]
-	var invite string
-	if len(args) == 3 {
-		invite = args[1]
-		if invite == "" {
-			return errors.New("empty VIP link")
+	if vipSet && *vipServerURL == "" {
+		return launchConfig{}, errors.New("empty VIP link")
+	}
+	cfg := launchConfig{
+		headed:       *headed,
+		byUser:       *byUser,
+		id:           args[0],
+		vipServerURL: *vipServerURL,
+		tokenFile:    args[1],
+	}
+	if !cfg.byUser {
+		if _, err := helpers.PlaceURL(cfg.id); err != nil {
+			return launchConfig{}, err
 		}
 	}
-	if !*byUser {
-		if _, err := helpers.PlaceURL(id); err != nil {
-			return err
-		}
+	return cfg, nil
+}
+
+func run(parent context.Context, args []string) error {
+	cfg, err := parseArgs(args)
+	if err != nil {
+		return err
 	}
-	file, err := os.Open(args[len(args)-1])
+	file, err := os.Open(cfg.tokenFile)
 	if err != nil {
 		return errors.New("cannot open token file")
 	}
@@ -151,19 +176,19 @@ func run(parent context.Context, args []string) error {
 		return err
 	}
 
-	if *headed && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+	if cfg.headed && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return errors.New("--headed requires a display. Run from a terminal in your Linux desktop session")
 	}
-	opts := browserOptions(*headed)
+	opts := browserOptions(cfg.headed)
 	fmt.Printf("Starting %d session(s). Press Ctrl+C to close all.\n", len(accounts))
 	return launchAll(parent, accounts, func(ctx context.Context, token string, logs sessionLog) error {
 		resolver := helpers.NewWithToken(token)
 		var link string
 		var err error
-		if *byUser {
-			link, err = resolver.User(ctx, id)
+		if cfg.byUser {
+			link, err = resolver.User(ctx, cfg.id)
 		} else {
-			link, err = resolver.Game(ctx, id, invite)
+			link, err = resolver.Game(ctx, cfg.id, cfg.vipServerURL)
 		}
 		if err != nil {
 			return fmt.Errorf("could not resolve Web Play destination: %w", err)
@@ -172,7 +197,7 @@ func run(parent context.Context, args []string) error {
 		if err != nil {
 			return errors.New("resolver returned an invalid Web Play URL")
 		}
-		return logs.runBrowser(ctx, token, destination.Query().Get("placeId"), link, *headed, opts)
+		return logs.runBrowser(ctx, token, destination.Query().Get("placeId"), link, cfg.headed, opts)
 	})
 }
 

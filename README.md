@@ -3,7 +3,7 @@
 Open Roblox Web Play in a separate temporary browser for each account on Linux.
 
 ```sh
-brocli [--headed] <place-id> [<vip-invite>] <token-file>
+brocli [--headed] [--vip-server-url <url>] <place-id> <token-file>
 brocli [--headed] --user <user-id> <token-file>
 ```
 
@@ -19,7 +19,7 @@ Treat this file like a password.
 chmod 600 ~/.config/brocli/accounts.token
 ./brocli 123456789 ~/.config/brocli/accounts.token
 ./brocli --headed --user 123456 ~/.config/brocli/accounts.token
-./brocli --headed 15532962292 'https://www.roblox.com/share?code=YOUR_CODE&type=Server' ~/.config/brocli/accounts.token
+./brocli --headed --vip-server-url 'https://www.roblox.com/share?code=YOUR_CODE&type=Server' 15532962292 ~/.config/brocli/accounts.token
 ```
 
 brocli checks the file format before launching any browsers. Each nonblank

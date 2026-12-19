@@ -42,7 +42,7 @@ Friendship is not checked separately. If the player's location is hidden or they
 Supply the destination Place ID and quote the complete invite so the shell preserves the query string.
 
 ```sh
-./brocli --headed 15532962292 'https://www.roblox.com/share?code=YOUR_CODE&type=Server' /path/to/accounts.token
+./brocli --headed --vip-server-url 'https://www.roblox.com/share?code=YOUR_CODE&type=Server' 15532962292 /path/to/accounts.token
 go run ./resolve 15532962292 'https://www.roblox.com/share?code=YOUR_CODE&type=Server'
 ```
 

@@ -46,3 +46,31 @@ func TestSwiftShaderLaunch(t *testing.T) {
 		}
 	}
 }
+
+func TestParseArgs(t *testing.T) {
+	const vip = "https://www.roblox.com/share?code=abc&type=Server"
+
+	cfg, err := parseArgs([]string{"--headed", "--vip-server-url", vip, "15532962292", "accounts.token"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !cfg.headed || cfg.byUser || cfg.id != "15532962292" || cfg.vipServerURL != vip || cfg.tokenFile != "accounts.token" {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+
+	cfg, err = parseArgs([]string{"--vip-server-url=" + vip, "15532962292", "accounts.token"})
+	if err != nil || cfg.vipServerURL != vip {
+		t.Fatalf("unexpected result for = syntax: %+v, %v", cfg, err)
+	}
+
+	for _, bad := range [][]string{
+		{"15532962292", vip, "accounts.token"},                      // old positional VIP arg rejected
+		{"--vip-server-url", "", "15532962292", "accounts.token"},   // empty VIP URL
+		{"--user", "--vip-server-url", vip, "42", "accounts.token"}, // mutually exclusive with --user
+		{"--vip-server-url", vip, "0", "accounts.token"},            // invalid place ID
+	} {
+		if _, err := parseArgs(bad); err == nil {
+			t.Errorf("expected error for args %v", bad)
+		}
+	}
+}
