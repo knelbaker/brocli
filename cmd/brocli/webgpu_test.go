@@ -11,7 +11,7 @@ import (
 
 func TestGPUFallback(t *testing.T) {
 	logger := log.New(io.Discard, "", 0)
-	logs := sessionLog{logger, logger}
+	logs := sessionLog{out: logger, err: logger}
 	for _, tc := range []struct {
 		name, mode, status          string
 		headed, cancel, retry, fail bool

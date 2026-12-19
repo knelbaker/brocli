@@ -46,6 +46,9 @@ func (logs sessionLog) printDetails(ctx context.Context, token, placeID string) 
 	} else if user.Name == "" {
 		logs.out.Println("Username: unavailable (missing name)")
 	} else {
+		if logs.row != nil {
+			logs.row.setName(user.Name)
+		}
 		logs.out.Printf("Username: %q\n", user.Name)
 	}
 
@@ -56,6 +59,7 @@ func (logs sessionLog) printDetails(ctx context.Context, token, placeID string) 
 	} else if len(places) == 0 || places[0].Name == "" {
 		logs.out.Printf("Requested place: %s (name unavailable)\n", placeID)
 	} else {
+		logs.row.setPlace(placeID, places[0].Name)
 		logs.out.Printf("Requested place: %q (%s)\n", places[0].Name, placeID)
 	}
 }

@@ -32,7 +32,7 @@ func TestStartupSlots(t *testing.T) {
 		proceed := make(chan bool)
 		done := make(chan error, 1)
 		go func() {
-			done <- launchAll(ctx, make([]account, 20), func(ctx context.Context, _ string, _ sessionLog, ready func()) error {
+			done <- launchAll(ctx, nil, make([]account, 20), func(ctx context.Context, _ string, _ sessionLog, ready func()) error {
 				started <- struct{}{}
 				select {
 				case success := <-proceed:

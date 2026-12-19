@@ -7,16 +7,20 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
+const keepaliveInterval = 15 * time.Minute
+
 // Keep the timer outside the page so reloads and background tab throttling
 // don't reset the interval.
-func keepGameActive(ctx context.Context, click func(context.Context)) {
-	ticker := time.NewTicker(15 * time.Minute)
+func (row *accountRow) keepGameActive(ctx context.Context, click func(context.Context)) {
+	ticker := time.NewTicker(keepaliveInterval)
+	row.scheduleClick(time.Now().Add(keepaliveInterval))
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case tick := <-ticker.C:
+			row.scheduleClick(tick.Add(keepaliveInterval))
 			attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
 			click(attempt)
 			cancel()

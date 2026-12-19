@@ -67,6 +67,11 @@ func (logs sessionLog) webGPUStatus(status string, allowSoftware bool) error {
 		}
 		logs.err.Println("WebGPU is using software rendering. CPU usage may be high.")
 	}
+	_, adapter, _ := strings.Cut(status, " — ")
+	if adapter == "" && strings.HasPrefix(status, "ready (fallback adapter)") {
+		adapter = "software"
+	}
+	logs.row.setAdapter(adapter)
 	logs.out.Println("WebGPU:", status)
 	return nil
 }
@@ -99,5 +104,18 @@ func (logs sessionLog) reportGPU(parent context.Context) {
 	}
 	if json.Unmarshal(info.GPU.FeatureStatus, &features) == nil {
 		logs.err.Printf("Chromium GPU status: WebGPU=%q Vulkan=%q\n", features.WebGPU, features.Vulkan)
+	}
+}
+
+// Headed launches skip device validation. Read only the adapter metadata.
+func (row *accountRow) readAdapter(parent context.Context) {
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	const probe = `(async () => {
+  const adapter = await navigator.gpu?.requestAdapter();
+  return [adapter?.info?.vendor, adapter?.info?.architecture].filter(Boolean).join(" ");
+ })()`
+	if name, err := chromedp.Run(ctx, chromedp.Evaluate[string](probe, chromedp.EvalAwaitPromise)); err == nil {
+		row.setAdapter(name)
 	}
 }

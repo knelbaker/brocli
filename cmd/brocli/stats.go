@@ -78,17 +78,22 @@ func (s *sessionStats) monitor(ctx context.Context, total int) {
 			return
 		case <-tick.C:
 			now := readCPU()
-			mem, _ := os.ReadFile("/proc/meminfo")
-			probe, cancel := context.WithTimeout(ctx, 3*time.Second)
-			gpus, _ := exec.CommandContext(probe, "nvidia-smi", "--query-gpu=index,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits").Output()
-			cancel()
+			ram, gpu := hostResources(ctx)
 			if ctx.Err() != nil {
 				return
 			}
-			fmt.Printf("[stats] sessions %d/%d | browsers %d | host CPU %s RAM %s | %s\n", s.active.Load(), total, s.browsers.Load(), now.usage(prev), memoryUsage(string(mem)), gpuUsage(string(gpus)))
+			fmt.Printf("[stats] sessions %d/%d | browsers %d | host CPU %s RAM %s | %s\n", s.active.Load(), total, s.browsers.Load(), now.usage(prev), ram, gpu)
 			prev = now
 			previous = s.reportBrowsers(previous, round)
 			round++
 		}
 	}
+}
+
+func hostResources(ctx context.Context) (string, string) {
+	mem, _ := os.ReadFile("/proc/meminfo")
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	gpus, _ := exec.CommandContext(probe, "nvidia-smi", "--query-gpu=index,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits").Output()
+	cancel()
+	return memoryUsage(string(mem)), gpuUsage(string(gpus))
 }

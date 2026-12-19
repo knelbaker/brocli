@@ -22,6 +22,7 @@ type browserPool struct {
 	devices    []string
 	nextDevice int
 	groups     map[*browserGroup]struct{}
+	ui         *dashboard
 	stats      sessionStats
 }
 
@@ -76,7 +77,7 @@ func (p *browserPool) reserve(parent context.Context, mode string, opts []chrome
 	if err != nil {
 		return nil, err
 	}
-	if device != "" {
+	if device != "" && p.ui == nil {
 		fmt.Printf("Browser %d requested Vulkan GPU %s.\n", chromedp.FromContext(root).Browser.Process().Pid, device)
 	}
 	g := &browserGroup{root: root, close: closeRoot, mode: mode, users: 1}

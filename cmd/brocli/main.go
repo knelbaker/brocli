@@ -71,18 +71,24 @@ func readAccounts(r io.Reader) ([]account, error) {
 
 type sessionLog struct {
 	out, err *log.Logger
+	row      *accountRow
 }
 
-func launchAll(ctx context.Context, accounts []account, launch func(context.Context, string, sessionLog, func()) error) error {
+func launchAll(ctx context.Context, ui *dashboard, accounts []account, launch func(context.Context, string, sessionLog, func()) error) error {
 	starting := make(chan struct{}, 2)
 	results := make(chan error, len(accounts))
-	for _, a := range accounts {
+	for i, a := range accounts {
 		go func() {
 			prefix := ""
 			if len(accounts) > 1 {
 				prefix = fmt.Sprintf("[line %d] ", a.line)
 			}
-			logs := sessionLog{log.New(os.Stdout, prefix, 0), log.New(os.Stderr, prefix, 0)}
+			logs := sessionLog{out: log.New(os.Stdout, prefix, 0), err: log.New(os.Stderr, prefix, 0)}
+			if ui != nil {
+				logs.row = ui.rows[i]
+				logs.out = log.New(io.Discard, "", 0)
+				logs.err = log.New(io.Discard, "", 0)
+			}
 			select {
 			case starting <- struct{}{}:
 			case <-ctx.Done():
@@ -93,6 +99,7 @@ func launchAll(ctx context.Context, accounts []account, launch func(context.Cont
 			ready := sync.OnceFunc(func() { <-starting })
 			var err error
 			if ctx.Err() == nil {
+				logs.row.status("Resolving", nil)
 				err = launch(ctx, a.token, logs, ready)
 			}
 			ready()
@@ -100,7 +107,10 @@ func launchAll(ctx context.Context, accounts []account, launch func(context.Cont
 				err = nil
 			}
 			if err != nil {
+				logs.row.status("Failed", nil)
 				logs.err.Println("brocli:", err)
+			} else {
+				logs.row.status("Stopped", nil)
 			}
 			results <- err
 		}()
@@ -134,6 +144,7 @@ type launchConfig struct {
 	headed       bool
 	lowPower     bool
 	stats        bool
+	tui          bool
 	byUser       bool
 	id           string
 	vipServerURL string
@@ -141,10 +152,11 @@ type launchConfig struct {
 }
 
 func parseArgs(args []string) (launchConfig, error) {
-	const usage = "usage: brocli [--headed] [--full-speed] [--stats] [--vip-server-url <url>] <place-id> <token-file>\n       brocli [--headed] [--full-speed] [--stats] --user <user-id> <token-file>"
+	const usage = "usage: brocli [--headed] [--full-speed] [--stats] [--tui] [--vip-server-url <url>] <place-id> <token-file>\n       brocli [--headed] [--full-speed] [--stats] [--tui] --user <user-id> <token-file>"
 	flags := flag.NewFlagSet("brocli", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	headed := flags.Bool("headed", false, "open a visible browser")
+	tui := flags.Bool("tui", false, "show the live account dashboard")
 	stats := flags.Bool("stats", false, "report session and host resource usage")
 	fullSpeed := flags.Bool("full-speed", false, "use the normal viewport and animation rate")
 	byUser := flags.Bool("user", false, "resolve a player's current server")
@@ -168,6 +180,7 @@ func parseArgs(args []string) (launchConfig, error) {
 	cfg := launchConfig{
 		headed:       *headed,
 		stats:        *stats,
+		tui:          *tui,
 		lowPower:     !*headed && !*fullSpeed,
 		byUser:       *byUser,
 		id:           args[0],
@@ -208,7 +221,6 @@ func run(parent context.Context, args []string) error {
 	}
 	backend := os.Getenv("BROCLI_VULKAN_ANGLE")
 	base := baseOptions(cfg.headed)
-	fmt.Printf("Starting %d session(s). Press Ctrl+C to close all.\n", len(accounts))
 	var pool browserPool
 	if cfg.lowPower {
 		base = lowPowerOptions(base)
@@ -216,13 +228,25 @@ func run(parent context.Context, args []string) error {
 			pool.devices = gpuPreferences()
 		}
 	}
+	if cfg.tui {
+		ui := newDashboard(accounts)
+		pool.ui = ui
+		return ui.run(parent, func(ctx context.Context) error {
+			return launchSessions(ctx, accounts, cfg, backend, base, &pool)
+		})
+	}
+	fmt.Printf("Starting %d session(s). Press Ctrl+C to close all.\n", len(accounts))
 	if cfg.stats {
 		monitor, stop := context.WithCancel(parent)
 		defer stop()
 		go pool.stats.monitor(monitor, len(accounts))
 	}
+	return launchSessions(parent, accounts, cfg, backend, base, &pool)
+}
+
+func launchSessions(parent context.Context, accounts []account, cfg launchConfig, backend string, base []chromedp.ExecAllocatorOption, pool *browserPool) error {
 	shared := cfg.lowPower && len(accounts) > 1
-	return launchAll(parent, accounts, func(ctx context.Context, token string, logs sessionLog, ready func()) error {
+	return launchAll(parent, pool.ui, accounts, func(ctx context.Context, token string, logs sessionLog, ready func()) error {
 		resolver := helpers.NewWithToken(token)
 		var link string
 		var err error
@@ -238,14 +262,18 @@ func run(parent context.Context, args []string) error {
 		if err != nil {
 			return errors.New("resolver returned an invalid Web Play URL")
 		}
+		placeID := destination.Query().Get("placeId")
+		logs.row.setPlace(placeID, "")
 		return logs.withGPUFallback(ctx, cfg.headed, backend, func(mode string) error {
+			logs.row.status("Starting", nil)
 			opts := graphicsOptions(base, cfg.headed, mode)
 			session, closeSession, err := pool.open(ctx, mode, opts, shared)
 			if err != nil {
 				return err
 			}
 			defer closeSession()
-			return logs.runBrowser(ctx, session, token, destination.Query().Get("placeId"), link, cfg, mode == "" || mode == "swiftshader", ready, &pool.stats)
+			logs.row.status("Loading", session)
+			return logs.runBrowser(ctx, session, token, placeID, link, cfg, mode == "" || mode == "swiftshader", ready, &pool.stats)
 		})
 	})
 }
@@ -293,14 +321,20 @@ func (logs sessionLog) runBrowser(parent, ctx context.Context, token, placeID, u
 		}
 	}
 	ready()
-	if loadErr == nil {
-		if cfg.stats {
+	if loadErr != nil {
+		logs.row.status("Load error", ctx)
+	} else {
+		logs.row.status("Running", ctx)
+		if headed && logs.row != nil {
+			go logs.row.readAdapter(ctx)
+		}
+		if cfg.stats && !cfg.tui {
 			unregister := stats.track(ctx, logs)
 			defer unregister()
 		}
 		stats.active.Add(1)
 		defer stats.active.Add(-1)
-		go keepGameActive(ctx, logs.clickGame)
+		go logs.row.keepGameActive(ctx, logs.clickGame)
 	}
 	logs.printDetails(ctx, token, placeID)
 	<-ctx.Done()

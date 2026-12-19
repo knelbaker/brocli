@@ -38,9 +38,17 @@ type processSample struct {
 }
 
 func (s processSample) usage(prev processSample) string {
+	pct, ok := s.percent(prev)
+	if !ok {
+		return "n/a"
+	}
+	return fmt.Sprintf("%.0f%%", pct)
+}
+
+func (s processSample) percent(prev processSample) (float64, bool) {
 	elapsed := s.at.Sub(prev.at).Seconds()
 	if prev.at.IsZero() || elapsed <= 0 {
-		return "n/a"
+		return 0, false
 	}
 	var seconds float64
 	for pid, current := range s.cpu {
@@ -48,15 +56,15 @@ func (s processSample) usage(prev processSample) string {
 			seconds += current - before
 		}
 	}
-	return fmt.Sprintf("%.0f%%", 100*seconds/elapsed)
+	return 100 * seconds / elapsed, true
 }
 
-func sampleProcesses(parent context.Context) (processSample, string, error) {
+func sampleProcesses(parent context.Context) (processSample, int64, error) {
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 	result, err := chromedp.CallBrowser(ctx, systeminfo.GetProcessInfo, cdp.Empty{})
 	if err != nil {
-		return processSample{}, "n/a", err
+		return processSample{}, 0, err
 	}
 	sample := processSample{time.Now(), make(map[int64]float64)}
 	var rss int64
@@ -75,10 +83,14 @@ func sampleProcesses(parent context.Context) (processSample, string, error) {
 			}
 		}
 	}
-	if rss == 0 {
-		return sample, "n/a", nil
+	return sample, rss, nil
+}
+
+func formatRSS(kb int64) string {
+	if kb == 0 {
+		return "n/a"
 	}
-	return sample, fmt.Sprintf("%d MiB", rss/1024), nil
+	return fmt.Sprintf("%d MiB", kb/1024)
 }
 
 // Sample Chromium compositor output, including changes made by workers.
@@ -137,7 +149,7 @@ func (s *sessionStats) reportBrowsers(previous map[int]processSample, round int)
 			continue
 		}
 		next[pid] = current
-		fmt.Printf("[stats] browser %d | sessions %d | CPU %s | summed RSS %s\n", pid, len(windows), current.usage(previous[pid]), rss)
+		fmt.Printf("[stats] browser %d | sessions %d | CPU %s | summed RSS %s\n", pid, len(windows), current.usage(previous[pid]), formatRSS(rss))
 		go func() {
 			if rate, err := sampleFrames(w.ctx, 2*time.Second); err == nil {
 				w.logs.out.Printf("[stats] browser %d | sampled compositor %.1f FPS\n", pid, rate)

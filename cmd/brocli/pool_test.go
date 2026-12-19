@@ -81,8 +81,22 @@ if(e.isTrusted && e.clientX===160 && e.clientY===90) clicks++
 	}
 
 	sample, rss, err := sampleProcesses(windows[1])
-	if err != nil || len(sample.cpu) < 2 || rss == "n/a" {
-		t.Fatalf("process sample %v %s %v", sample, rss, err)
+	if err != nil || len(sample.cpu) < 2 || rss == 0 {
+		t.Fatalf("process sample %v %d %v", sample, rss, err)
+	}
+	rows := []accountState{}
+	for _, window := range windows[1:3] {
+		rows = append(rows, accountState{ctx: window, pid: chromedp.FromContext(window).Browser.Process().Pid, state: "Running"})
+	}
+	first := measure(parent, rows, measurements{})
+	second := measure(parent, rows, first)
+	if len(second.browsers) != 1 || !second.browsers[rows[0].pid].valid {
+		t.Fatal("expected a single shared CPU sample")
+	}
+	for _, r := range rows {
+		if page := second.pages[r.ctx]; page.busy == "" || page.heap == "" {
+			t.Fatalf("missing page metrics: %+v", page)
+		}
 	}
 	// Accelerate the first minute on this local page and trigger its load phase.
 	script := strings.Replace(limitFrames, "https://play.roblox.com", server.URL, 1)

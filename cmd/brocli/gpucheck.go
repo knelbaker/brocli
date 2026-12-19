@@ -39,7 +39,7 @@ func checkGPU(ctx context.Context, headed bool) error {
 	base := baseOptions(headed)
 	mode := os.Getenv("BROCLI_VULKAN_ANGLE")
 	if headed {
-		logs := sessionLog{log.New(os.Stdout, "[headed] ", 0), log.New(os.Stderr, "[headed] ", 0)}
+		logs := sessionLog{out: log.New(os.Stdout, "[headed] ", 0), err: log.New(os.Stderr, "[headed] ", 0)}
 		return logs.testGPU(ctx, server.URL, graphicsOptions(base, true, mode), mode == "swiftshader")
 	}
 	backends := []string{defaultHeadlessBackend, "1", "native", "surface", "0", "swiftshader"}
@@ -54,7 +54,7 @@ func checkGPU(ctx context.Context, headed bool) error {
 			return ctx.Err()
 		}
 		prefix := "[BROCLI_VULKAN_ANGLE=" + backend + "] "
-		logs := sessionLog{log.New(os.Stdout, prefix, 0), log.New(os.Stderr, prefix, 0)}
+		logs := sessionLog{out: log.New(os.Stdout, prefix, 0), err: log.New(os.Stderr, prefix, 0)}
 		opts := graphicsOptions(base, false, backend)
 		if err := logs.testGPU(ctx, server.URL, opts, backend == "swiftshader"); err != nil {
 			logs.err.Println(err)

@@ -3,8 +3,8 @@
 Open Roblox Web Play in an isolated browser context for each account on Linux.
 
 ```sh
-brocli [--headed] [--full-speed] [--stats] [--vip-server-url <url>] <place-id> <token-file>
-brocli [--headed] [--full-speed] [--stats] --user <user-id> <token-file>
+brocli [--headed] [--full-speed] [--stats] [--tui] [--vip-server-url <url>] <place-id> <token-file>
+brocli [--headed] [--full-speed] [--stats] [--tui] --user <user-id> <token-file>
 ```
 
 Install Chrome or Chromium and run as a regular user. To build from source
@@ -60,6 +60,45 @@ own temporary context, window and keepalive timer. Accounts using a
 different graphics backend start in a separate group. A browser crash
 can end all sessions in its group. Both `--full-speed` and `--headed`
 use one browser per account.
+
+### Live dashboard
+
+```sh
+./brocli --tui 123456789 ~/.config/brocli/accounts.token
+```
+
+Use an interactive terminal with `stty` and at least 56 columns by 10 rows.
+Move with ↑/↓ or `k`/`j`, jump to the first or last account with `g`/`G`,
+and press `q` or Ctrl+C to close all sessions. With both `--tui` and
+`--stats`, the dashboard takes precedence and disables FPS sampling.
+
+For the full layout, use a UTF-8 terminal with 256 colors and at least
+76 columns. The Host graph shows the last 24 CPU readings, oldest on the
+left. The bars beside Busy show each page’s activity. Narrower windows
+keep the numeric readings.
+
+The header shows the selected account’s requested place and WebGPU adapter.
+It uses the place ID until a name is available. On NVIDIA adapters, terminals
+at least 76 columns wide also show the Linux driver version when available.
+
+Rows follow token-file line order and show the username when available.
+Running means the Web Play page loaded. A successful in-game join is
+not verified. Resource readings refresh about every two seconds.
+
+- **ANTI-AFK** counts down in minutes and seconds to each running
+  account’s next scheduled click attempt. It turns gold in the final
+  minute and resets every 15 minutes. Below 65 columns, the selected
+  browser PID appears only in the detail line.
+- **Busy** measures the fraction of the interval spent on page tasks.
+  **JS MiB** shows the page's used JavaScript heap. These page metrics
+  exclude some work and memory, including browser overhead.
+- The selected row shows its browser's CPU and summed RSS below the
+  table. Accounts with the same PID share those resources. **Browser
+  total** counts each browser once, with one busy core equal to 100%.
+- **Host** covers all applications. GPU readings require `nvidia-smi`.
+  Missing readings and rates waiting for a second sample show as `n/a`.
+
+### Periodic reports
 
 Add `--stats` for a report every 10 seconds.
 
