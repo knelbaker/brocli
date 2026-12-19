@@ -30,7 +30,7 @@ if(e.isTrusted && e.clientX===160 && e.clientY===90) clicks++
 	defer server.Close()
 	parent, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	opts := append(graphicsOptions(baseOptions(false), false, "swiftshader"), chromedp.ExecPath(path))
+	opts := append(graphicsOptions(lowPowerOptions(baseOptions(false)), false, "swiftshader"), chromedp.ExecPath(path))
 	var pool browserPool
 	var windows []context.Context
 	var closes []func()
@@ -80,6 +80,35 @@ if(e.isTrusted && e.clientX===160 && e.clientY===90) clicks++
 		check(i, 2)
 	}
 
+	sample, rss, err := sampleProcesses(windows[1])
+	if err != nil || len(sample.cpu) < 2 || rss == "n/a" {
+		t.Fatalf("process sample %v %s %v", sample, rss, err)
+	}
+	// Accelerate the first minute on this local page and trigger its load phase.
+	script := strings.Replace(limitFrames, "https://play.roblox.com", server.URL, 1)
+	script = strings.Replace(script, "60000", "3000", 1)
+	script += `
+	let canvas=document.querySelector("canvas").getContext("2d");
+	function paint(t){canvas.fillStyle="rgb("+Math.floor(t/10)%255+",0,0)";canvas.fillRect(0,0,320,180);requestAnimationFrame(paint)}
+	requestAnimationFrame(paint);`
+	if _, err := chromedp.Run(windows[1], chromedp.Evaluate[int](script)); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []float64{15, 5, 2} {
+		if want == 5 {
+			if _, err := chromedp.Run(windows[1], chromedp.Evaluate[bool](`window.dispatchEvent(new Event("load"))`)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if want == 2 {
+			time.Sleep(1500 * time.Millisecond)
+		}
+		rate, err := sampleFrames(windows[1], 2*time.Second)
+		t.Logf("compositor %.1f FPS, target %.0f", rate, want)
+		if err != nil || rate < want-max(1, want*0.25) || rate > want+1 {
+			t.Fatalf("frame sample %.1f: %v", rate, err)
+		}
+	}
 	for _, closeWindow := range closes {
 		closeWindow()
 	}

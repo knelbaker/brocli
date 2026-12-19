@@ -18,9 +18,11 @@ type browserGroup struct {
 }
 
 type browserPool struct {
-	mu     sync.Mutex
-	groups map[*browserGroup]struct{}
-	stats  sessionStats
+	mu         sync.Mutex
+	devices    []string
+	nextDevice int
+	groups     map[*browserGroup]struct{}
+	stats      sessionStats
 }
 
 // Only the blank root owns the process. Even the first pooled account gets
@@ -64,9 +66,18 @@ func (p *browserPool) reserve(parent context.Context, mode string, opts []chrome
 			return g, nil
 		}
 	}
+	device := p.preference(mode)
+	if device != "" {
+		// Prefer the device without hiding other adapters or software fallback.
+		opts = append(opts[:len(opts):len(opts)], chromedp.Env("DRI_PRIME="+device))
+
+	}
 	root, closeRoot, err := p.start(parent, opts)
 	if err != nil {
 		return nil, err
+	}
+	if device != "" {
+		fmt.Printf("Browser %d requested Vulkan GPU %s.\n", chromedp.FromContext(root).Browser.Process().Pid, device)
 	}
 	g := &browserGroup{root: root, close: closeRoot, mode: mode, users: 1}
 	if p.groups == nil {

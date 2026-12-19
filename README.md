@@ -40,9 +40,11 @@ Web Play viewport hits a canvas. This can activate in-game controls.
 
 ## Resource use
 
-Headless sessions default to a 320×180 viewport and target 5 frames per
-second for Web Play window animation callbacks. This setting is intended
-for idle sessions. Rendering in workers or on independent timers may
+Headless sessions default to a 320×180 viewport. Web Play window animation
+callbacks target 15 FPS until the document loads, 5 FPS for the first
+minute after load, then 2 FPS. Navigation restarts this schedule. It
+doesn't depend on in-game activity. Low-power launches also disable audio
+input and output, speech APIs, print preview and domain reliability reporting. Rendering in workers or on independent timers may
 continue at a higher rate. If loading, gameplay, or the keepalive click
 has trouble, use `--full-speed` to restore the browser's normal viewport
 and animation rate. Visible windows (`--headed`) already use those settings.
@@ -69,7 +71,31 @@ The report counts loaded sessions and browser instances. A loaded page
 does not confirm an in-game join. CPU and RAM come from Linux /proc.
 GPU utilization and VRAM are reported per device when nvidia-smi is
 available. These measurements include other applications on the host.
-Missing metrics show as n/a. brocli does not assign sessions to GPUs.
+Missing metrics show as n/a.
+
+Each browser report includes its process ID, loaded sessions, CPU usage
+and summed resident memory across Chromium processes. CPU usage starts
+on the second sample and counts one busy core as 100%. Summed RSS can
+count shared pages more than once. Use the host RAM reading to check
+remaining capacity.
+
+With `--stats`, each browser rotates through its loaded sessions, sampling
+one window for two seconds per report. The compositor FPS estimate counts
+updates delivered by Chromium, including changes from workers. Static
+scenes and dropped frames may lower the reading. This cannot measure
+game simulation speed. Sampling adds some overhead. Tiny 16×9 or smaller
+frames are counted locally and discarded without saving them.
+
+### Multiple NVIDIA GPUs
+
+With more than five accounts and multiple NVIDIA GPUs on Linux, new
+low-power browser groups request alternating PCI devices through
+[Mesa's DRI_PRIME setting](https://docs.mesa3d.org/envvars.html#envvar-DRI_PRIME).
+The startup log pairs each browser PID with its requested GPU. Actual
+placement depends on the Vulkan stack. A browser may use multiple cards.
+Compare the per-device readings under load. Explicit driver preferences
+such as `DRI_PRIME`, automatic Chromium backend selection
+(`BROCLI_VULKAN_ANGLE=0`) and SwiftShader skip this rotation.
 
 To test grouping and canvas input on a local page without credentials,
 run `BROCLI_TEST_CHROME="$(command -v chromium)" go test ./cmd/brocli -run TestSharedWindows -count=1` with Chromium installed.

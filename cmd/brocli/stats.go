@@ -6,12 +6,15 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
 type sessionStats struct {
 	active, browsers atomic.Int64
+	mu               sync.Mutex
+	windows          []trackedWindow
 }
 
 type cpuSample struct{ total, idle uint64 }
@@ -64,6 +67,8 @@ func gpuUsage(data string) string {
 }
 
 func (s *sessionStats) monitor(ctx context.Context, total int) {
+	var previous map[int]processSample
+	round := 0
 	prev := readCPU()
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
@@ -82,6 +87,8 @@ func (s *sessionStats) monitor(ctx context.Context, total int) {
 			}
 			fmt.Printf("[stats] sessions %d/%d | browsers %d | host CPU %s RAM %s | %s\n", s.active.Load(), total, s.browsers.Load(), now.usage(prev), memoryUsage(string(mem)), gpuUsage(string(gpus)))
 			prev = now
+			previous = s.reportBrowsers(previous, round)
+			round++
 		}
 	}
 }

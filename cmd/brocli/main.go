@@ -210,6 +210,12 @@ func run(parent context.Context, args []string) error {
 	base := baseOptions(cfg.headed)
 	fmt.Printf("Starting %d session(s). Press Ctrl+C to close all.\n", len(accounts))
 	var pool browserPool
+	if cfg.lowPower {
+		base = lowPowerOptions(base)
+		if len(accounts) > accountsPerBrowser {
+			pool.devices = gpuPreferences()
+		}
+	}
 	if cfg.stats {
 		monitor, stop := context.WithCancel(parent)
 		defer stop()
@@ -288,6 +294,10 @@ func (logs sessionLog) runBrowser(parent, ctx context.Context, token, placeID, u
 	}
 	ready()
 	if loadErr == nil {
+		if cfg.stats {
+			unregister := stats.track(ctx, logs)
+			defer unregister()
+		}
 		stats.active.Add(1)
 		defer stats.active.Add(-1)
 		go keepGameActive(ctx, logs.clickGame)

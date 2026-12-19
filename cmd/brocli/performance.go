@@ -20,3 +20,13 @@ func configureLowPower(ctx context.Context) error {
 	})
 	return err
 }
+
+func lowPowerOptions(base []chromedp.ExecAllocatorOption) []chromedp.ExecAllocatorOption {
+	return append(base[:len(base):len(base)],
+		chromedp.Flag("disable-audio-input", true),
+		chromedp.Flag("disable-audio-output", true),
+		chromedp.Flag("disable-speech-api", true),
+		chromedp.Flag("disable-domain-reliability", true),
+		chromedp.Flag("disable-print-preview", true),
+	)
+}

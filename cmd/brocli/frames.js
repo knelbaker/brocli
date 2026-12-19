@@ -9,9 +9,14 @@
     let scheduled = false;
     let nextTime = 0;
 
+    // Load events belong to this document, so navigation resets the limits.
+    let loaded = null;
+    window.addEventListener("load", () => { loaded = performance.now(); }, {once: true});
+
     function draw(time) {
         scheduled = false;
-        nextTime = time + 200;
+        const fps = loaded === null ? 15 : time - loaded < 60000 ? 5 : 2;
+        nextTime = time + 1000 / fps;
         // New requests during callbacks belong to the following frame.
         for (const id of Array.from(pending.keys())) {
             const callback = pending.get(id);
