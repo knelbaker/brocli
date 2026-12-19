@@ -100,7 +100,14 @@ can indicate a reload loop. A GPU process restart can indicate a driver issue.
 An HTTP error may come from an unrelated resource, so check the timing against
 the failure in the window.
 
-## WebGPU on Linux
+## WebGPU
+
+Native macOS launches use Chromium's automatic graphics backend selection
+by default. On macOS, run `./brocli --headed --check-gpu` to check
+WebGPU without an account. If you previously set `BROCLI_VULKAN_ANGLE`, unset
+it to use the platform default, or set it to `0` for automatic selection.
+
+### Linux backends
 
 Run `./brocli --check-gpu` to test WebGPU on a local page without a token.
 It tries the headless default (`gles`), Vulkan (`1`), native Vulkan (`native`),

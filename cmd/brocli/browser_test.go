@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -37,11 +38,15 @@ func TestBrowserGraphicsFlags(t *testing.T) {
 					t.Fatalf("%v (launch: %v)", err, launchErr)
 				}
 				flags := string(data)
-				vulkan := backend != "0" && backend != "swiftshader"
+				effectiveBackend := backend
+				if effectiveBackend == "" && runtime.GOOS == "darwin" {
+					effectiveBackend = "0"
+				}
+				vulkan := effectiveBackend != "0" && effectiveBackend != "swiftshader"
 				if strings.Contains(flags, "--use-angle=vulkan\n") != vulkan {
 					t.Errorf("unexpected Vulkan ANGLE selection for %q: %s", backend, flags)
 				}
-				gles := !headed && (backend == "" || backend == "gles")
+				gles := !headed && (effectiveBackend == "" || effectiveBackend == "gles")
 				for flag, want := range map[string]bool{
 					"--use-webgpu-adapter=opengles":                                                     gles,
 					"--force-webgpu-compat":                                                             gles,

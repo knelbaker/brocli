@@ -283,6 +283,9 @@ const defaultHeadlessBackend = "gles"
 func graphicsOptions(opts []chromedp.ExecAllocatorOption, headed bool, backend string) []chromedp.ExecAllocatorOption {
 	// Concurrent sessions share the base flags. Append to a private array.
 	opts = opts[:len(opts):len(opts)]
+	if backend == "" && runtime.GOOS == "darwin" {
+		backend = "0"
+	}
 	if !headed && backend == "" {
 		backend = defaultHeadlessBackend
 	}

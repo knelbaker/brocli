@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 
 // Loopback provides a secure context for WebGPU without account credentials.
 func checkGPU(ctx context.Context, headed bool) error {
-	if headed && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+	if headed && runtime.GOOS != "darwin" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return errors.New("no display available. Try xvfb-run -a ./brocli --headed --check-gpu")
 	}
 	nodes, _ := filepath.Glob("/dev/dri/renderD*")
@@ -42,6 +43,9 @@ func checkGPU(ctx context.Context, headed bool) error {
 		return logs.testGPU(ctx, server.URL, graphicsOptions(base, true, mode), mode == "swiftshader")
 	}
 	backends := []string{defaultHeadlessBackend, "1", "native", "surface", "0", "swiftshader"}
+	if runtime.GOOS == "darwin" {
+		backends = []string{"0", "swiftshader"}
+	}
 	if mode != "" {
 		backends = []string{mode}
 	}
