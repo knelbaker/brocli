@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -36,22 +37,50 @@ const webGPUProbe = `(async () => {
 		(details ? " — " + details : "");
 })()`
 
-func (logs sessionLog) checkWebGPU(parent context.Context) error {
+func (logs sessionLog) checkWebGPU(parent context.Context, allowSoftware bool) error {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	status, err := chromedp.Run(ctx, chromedp.Evaluate[string](webGPUProbe, chromedp.EvalAwaitPromise))
 	if err != nil {
 		status = "unknown (probe timed out or page changed)"
 	}
+	if err := logs.webGPUStatus(status, allowSoftware); err != nil {
+		logs.reportGPU(parent)
+		return err
+	}
+	return nil
+}
+
+var errNoDevice = errors.New("WebGPU device unavailable")
+
+func (logs sessionLog) webGPUStatus(status string, allowSoftware bool) error {
+	switch status {
+	case "unavailable (no compatible adapter)", "unavailable (adapter request failed)", "unavailable (device creation failed)":
+		return fmt.Errorf("%w: %s", errNoDevice, status)
+	}
 	if !strings.HasPrefix(status, "ready (") {
-		logs.reportHeadlessGPU(parent)
-		return fmt.Errorf("WebGPU required for Web Play: %s", status)
+		return fmt.Errorf("WebGPU: %s", status)
+	}
+	if strings.HasPrefix(status, "ready (fallback adapter)") || strings.Contains(strings.ToLower(status), "swiftshader") {
+		if !allowSoftware {
+			return fmt.Errorf("WebGPU selected a software adapter (%s)", status)
+		}
+		logs.err.Println("WebGPU is using software rendering. CPU usage may be high.")
 	}
 	logs.out.Println("WebGPU:", status)
 	return nil
 }
 
-func (logs sessionLog) reportHeadlessGPU(parent context.Context) {
+func (logs sessionLog) withGPUFallback(ctx context.Context, headed bool, backend string, launch func(string) error) error {
+	err := launch(backend)
+	if headed || backend != "" || !errors.Is(err, errNoDevice) || ctx.Err() != nil {
+		return err
+	}
+	logs.err.Printf("%v. Retrying once with SwiftShader (CPU rendering).", err)
+	return launch("swiftshader")
+}
+
+func (logs sessionLog) reportGPU(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	info, err := chromedp.CallBrowser(ctx, systeminfo.GetInfo, cdp.Empty{})
@@ -66,9 +95,9 @@ func (logs sessionLog) reportHeadlessGPU(parent context.Context) {
 		Vulkan string `json:"vulkan"`
 	}
 	if json.Unmarshal(info.GPU.AuxAttributes, &attrs) == nil {
-		logs.err.Printf("Headless GL renderer: %q\n", attrs.Renderer)
+		logs.err.Printf("Chromium GL renderer: %q\n", attrs.Renderer)
 	}
 	if json.Unmarshal(info.GPU.FeatureStatus, &features) == nil {
-		logs.err.Printf("Headless GPU status: WebGPU=%q Vulkan=%q\n", features.WebGPU, features.Vulkan)
+		logs.err.Printf("Chromium GPU status: WebGPU=%q Vulkan=%q\n", features.WebGPU, features.Vulkan)
 	}
 }

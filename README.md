@@ -98,10 +98,40 @@ the failure in the window.
 
 ## WebGPU on Linux
 
-Both modes use CPU rendering through SwiftShader by default, with
-`--use-gl=angle --use-angle=swiftshader --use-vulkan=swiftshader --enable-features=Vulkan`.
-Set `BROCLI_VULKAN_ANGLE=0` for Chromium's automatic backend selection or
-`BROCLI_VULKAN_ANGLE=1` for the previous Vulkan ANGLE backend.
+Run `./brocli --check-gpu` to test WebGPU on a local page without a token.
+It tries the headless default (`gles`), Vulkan (`1`), native Vulkan (`native`),
+Vulkan with surface support (`surface`), automatic selection (`0`), then
+SwiftShader. It stops at the first usable device and prints the
+`BROCLI_VULKAN_ANGLE` setting to use. It does not change your defaults.
+
+Headless launches default to the OpenGL ES WebGPU compatibility backend
+over Vulkan ANGLE. Set `BROCLI_VULKAN_ANGLE=gles` to test it alone. This
+experimental mode depends on browser support and can expose fewer features.
+Failed local probes also try to list Dawn adapters from `chrome://gpu`.
+
+To test Vulkan WebGPU with Chromium's GL compositor on Linux, run
+`BROCLI_VULKAN_ANGLE=interop ./brocli --check-gpu`. This opt-in test runs
+only that configuration. It requests experimental GL interoperability,
+which depends on Chromium build support. Failed local tests also include
+selected GPU warnings from the DevTools console.
+
+If every headless configuration fails, compare the headed browser with
+`./brocli --headed --check-gpu`. On a host without a display, run
+`xvfb-run -a ./brocli --headed --check-gpu` with Xvfb and xauth installed.
+This checks device creation even though normal headed sessions skip the
+probe. Failed tests print selected Chromium GPU messages. The diagnostic
+also reports inaccessible Linux render nodes.
+
+Both modes use Vulkan for ANGLE by default. Set `BROCLI_VULKAN_ANGLE=1`
+to restore the previous headless Vulkan configuration without a display surface.
+Set `BROCLI_VULKAN_ANGLE=0` for Chromium's automatic backend selection.
+With `BROCLI_VULKAN_ANGLE` unset, headless sessions prefer hardware, including
+integrated GPUs. If Chromium already provides a working software adapter,
+brocli keeps it. If adapter or device creation fails, only that session
+restarts once with SwiftShader and reloads the page. Software rendering can
+increase CPU usage. Set `BROCLI_VULKAN_ANGLE=gles` to require hardware or
+`BROCLI_VULKAN_ANGLE=swiftshader` to start directly on the CPU.
+
 Experimental WebGPU is enabled by default and can bypass Chromium's adapter
 blocklist. Set `BROCLI_UNSAFE_WEBGPU=0` to disable the experimental flag.
 
