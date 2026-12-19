@@ -3,7 +3,8 @@
 Open Roblox Web Play in a separate temporary browser for each account on Linux.
 
 ```sh
-brocli [--headed] <placeid> <token-file>
+brocli [--headed] <place-id> [<vip-invite>] <token-file>
+brocli [--headed] --user <user-id> <token-file>
 ```
 
 Install Chrome or Chromium and run as a regular user. To build from source
@@ -17,13 +18,16 @@ Treat this file like a password.
 ```sh
 chmod 600 ~/.config/brocli/accounts.token
 ./brocli 123456789 ~/.config/brocli/accounts.token
+./brocli --headed --user 123456 ~/.config/brocli/accounts.token
+./brocli --headed 15532962292 'https://www.roblox.com/share?code=YOUR_CODE&type=Server' ~/.config/brocli/accounts.token
 ```
 
 brocli checks the file format before launching any browsers. Each nonblank
-line starts a separate Chrome instance with a fresh profile for the same
-place. All instances start concurrently, so plan for their combined memory
+line supplies one session with a fresh Chrome profile. For player and share-link
+lookups, each session uses its own account to resolve the destination before
+opening the full Web Play URL. Sessions start concurrently, so plan for their combined memory
 and GPU use. With multiple accounts, messages include the file line number.
-A browser failure leaves other sessions running. Press Ctrl+C to close all
+A resolution or browser failure leaves other sessions running. Press Ctrl+C to close all
 remaining browsers. After loading the page, each session
 uses the same token to look up the Roblox username and requested place name.
 If a lookup fails, it prints a diagnostic and keeps the browser open.

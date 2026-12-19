@@ -24,6 +24,9 @@ func mockResolver(t *testing.T, endpoint, body string) *Resolver {
 		if req.Method != "POST" || req.URL.String() != endpoint {
 			t.Fatalf("unexpected request %v", req.URL)
 		}
+		if cookie, err := req.Cookie(".ROBLOSECURITY"); err != nil || cookie.Value != "test" {
+			t.Fatal("request did not use the expected session cookie")
+		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 }
@@ -36,7 +39,10 @@ func TestUser(t *testing.T) {
 		{"other player", `{"userId":43,"userPresenceType":2,"placeId":123,"gameId":"job"}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := mockResolver(t, "https://presence.roblox.com/v1/presence/users", `{"userPresences":[`+tc.presence+`]}`)
+			mock := mockResolver(t, "https://presence.roblox.com/v1/presence/users", `{"userPresences":[`+tc.presence+`]}`)
+			r := NewWithToken("test")
+			r.TokenFile = "missing"
+			r.transport = mock.transport
 			got, err := r.User(context.Background(), "42")
 			if got != tc.want || (err != nil) != (tc.want == "") {
 				t.Fatalf("got %q, %v", got, err)

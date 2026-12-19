@@ -15,21 +15,31 @@ import (
 
 type Resolver struct {
 	TokenFile string
+	token     string
 	transport http.RoundTripper
 }
 
+// NewWithToken uses an account's already loaded session value.
+func NewWithToken(token string) *Resolver {
+	return &Resolver{token: token}
+}
+
 func (r *Resolver) post(ctx context.Context, endpoint string, payload any) (map[string]any, error) {
-	path := r.TokenFile
-	if path == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil, errors.New("specify a session file with --token")
+	token := r.token
+	if token == "" {
+		path := r.TokenFile
+		if path == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return nil, errors.New("specify a session file with --token")
+			}
+			path = filepath.Join(home, ".config", "brocli", "account.token")
 		}
-		path = filepath.Join(home, ".config", "brocli", "account.token")
-	}
-	token, err := ReadToken(path)
-	if err != nil {
-		return nil, fmt.Errorf("%w (use --token FILE before the ID)", err)
+		var err error
+		token, err = ReadToken(path)
+		if err != nil {
+			return nil, fmt.Errorf("%w (use --token FILE before the ID)", err)
+		}
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {

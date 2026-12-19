@@ -4,19 +4,22 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+
+	"roblox-cli/resolve/helpers"
 )
 
 func main() {
@@ -27,14 +30,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, "brocli:", err)
 		os.Exit(1)
 	}
-}
-
-func startURL(place string) (string, error) {
-	id, err := strconv.ParseUint(place, 10, 64)
-	if err != nil || id == 0 {
-		return "", errors.New("place ID must be a positive decimal number")
-	}
-	return "https://play.roblox.com/games/start?placeId=" + place, nil
 }
 
 type account struct {
@@ -121,18 +116,32 @@ func setSession(ctx context.Context, token string) error {
 }
 
 func run(parent context.Context, args []string) error {
-	headed := len(args) > 0 && args[0] == "--headed"
-	if headed {
-		args = args[1:]
+	const usage = "usage: brocli [--headed] <place-id> [<vip-invite>] <token-file>\n       brocli [--headed] --user <user-id> <token-file>"
+	flags := flag.NewFlagSet("brocli", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	headed := flags.Bool("headed", false, "open a visible browser")
+	byUser := flags.Bool("user", false, "resolve a player's current server")
+	if err := flags.Parse(args); err != nil {
+		return errors.New(usage)
 	}
-	if len(args) != 2 {
-		return errors.New("usage: brocli [--headed] <placeid> <token-file>")
+	args = flags.Args()
+	if len(args) != 2 && (*byUser || len(args) != 3) {
+		return errors.New(usage)
 	}
-	url, err := startURL(args[0])
-	if err != nil {
-		return err
+	id := args[0]
+	var invite string
+	if len(args) == 3 {
+		invite = args[1]
+		if invite == "" {
+			return errors.New("empty VIP link")
+		}
 	}
-	file, err := os.Open(args[1])
+	if !*byUser {
+		if _, err := helpers.PlaceURL(id); err != nil {
+			return err
+		}
+	}
+	file, err := os.Open(args[len(args)-1])
 	if err != nil {
 		return errors.New("cannot open token file")
 	}
@@ -142,13 +151,28 @@ func run(parent context.Context, args []string) error {
 		return err
 	}
 
-	if headed && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+	if *headed && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return errors.New("--headed requires a display. Run from a terminal in your Linux desktop session")
 	}
-	opts := browserOptions(headed)
-	fmt.Printf("Launching %d browser(s). Press Ctrl+C to close all.\n", len(accounts))
+	opts := browserOptions(*headed)
+	fmt.Printf("Starting %d session(s). Press Ctrl+C to close all.\n", len(accounts))
 	return launchAll(parent, accounts, func(ctx context.Context, token string, logs sessionLog) error {
-		return logs.runBrowser(ctx, token, args[0], url, headed, opts)
+		resolver := helpers.NewWithToken(token)
+		var link string
+		var err error
+		if *byUser {
+			link, err = resolver.User(ctx, id)
+		} else {
+			link, err = resolver.Game(ctx, id, invite)
+		}
+		if err != nil {
+			return fmt.Errorf("could not resolve Web Play destination: %w", err)
+		}
+		destination, err := url.Parse(link)
+		if err != nil {
+			return errors.New("resolver returned an invalid Web Play URL")
+		}
+		return logs.runBrowser(ctx, token, destination.Query().Get("placeId"), link, *headed, opts)
 	})
 }
 
@@ -161,6 +185,9 @@ func (logs sessionLog) runBrowser(parent context.Context, token, placeID, url st
 		return fmt.Errorf("cannot start Chrome or Chromium: %w", err)
 	}
 	if err := setSession(ctx, token); err != nil {
+		return err
+	}
+	if err := logs.enablePlaytestOverride(ctx, placeID); err != nil {
 		return err
 	}
 	if headed {
