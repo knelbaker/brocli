@@ -33,6 +33,10 @@ uses the same token to look up the Roblox username and requested place name.
 If a lookup fails, it prints a diagnostic and keeps the browser open.
 These details do not confirm an in-game join or track teleports.
 
+Every 15 minutes after a successful page load, each session attempts a left
+click to prevent idle disconnects. It clicks only when the center of the
+Web Play viewport hits a canvas. This can activate in-game controls.
+
 ## Ubuntu development container
 
 Start Docker Desktop or Docker Engine with Compose v2. From the repository root run

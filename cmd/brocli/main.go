@@ -255,6 +255,9 @@ func (logs sessionLog) runBrowser(parent context.Context, token, placeID, url st
 			return err
 		}
 	}
+	if loadErr == nil {
+		go keepGameActive(ctx, logs.clickGame)
+	}
 	logs.printDetails(ctx, token, placeID)
 	<-ctx.Done()
 	if parent.Err() == nil && !headed {
