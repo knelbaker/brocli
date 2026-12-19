@@ -1,10 +1,10 @@
 # brocli
 
-Open Roblox Web Play in a separate temporary browser for each account on Linux.
+Open Roblox Web Play in an isolated browser context for each account on Linux.
 
 ```sh
-brocli [--headed] [--vip-server-url <url>] <place-id> <token-file>
-brocli [--headed] --user <user-id> <token-file>
+brocli [--headed] [--full-speed] [--stats] [--vip-server-url <url>] <place-id> <token-file>
+brocli [--headed] [--full-speed] [--stats] --user <user-id> <token-file>
 ```
 
 Install Chrome or Chromium and run as a regular user. To build from source
@@ -23,11 +23,12 @@ chmod 600 ~/.config/brocli/accounts.token
 ```
 
 brocli checks the file format before launching any browsers. Each nonblank
-line supplies one session with a fresh Chrome profile. For player and share-link
+line supplies one session with separate cookies and storage. For player and share-link
 lookups, each session uses its own account to resolve the destination before
-opening the full Web Play URL. Sessions start concurrently, so plan for their combined memory
-and GPU use. With multiple accounts, messages include the file line number.
-A resolution or browser failure leaves other sessions running. Press Ctrl+C to close all
+opening the full Web Play URL. Up to two accounts start at a time. Each startup slot
+opens again after the page load and any WebGPU check, or on failure.
+All loaded sessions continue running together. With multiple accounts, messages include the file line number.
+A resolution failure affects only that account. Press Ctrl+C to close all
 remaining browsers. After loading the page, each session
 uses the same token to look up the Roblox username and requested place name.
 If a lookup fails, it prints a diagnostic and keeps the browser open.
@@ -36,6 +37,42 @@ These details do not confirm an in-game join or track teleports.
 Every 15 minutes after a successful page load, each session attempts a left
 click to prevent idle disconnects. It clicks only when the center of the
 Web Play viewport hits a canvas. This can activate in-game controls.
+
+## Resource use
+
+Headless sessions default to a 320×180 viewport and target 5 frames per
+second for Web Play window animation callbacks. This setting is intended
+for idle sessions. Rendering in workers or on independent timers may
+continue at a higher rate. If loading, gameplay, or the keepalive click
+has trouble, use `--full-speed` to restore the browser's normal viewport
+and animation rate. Visible windows (`--headed`) already use those settings.
+
+```sh
+./brocli --full-speed 123456789 ~/.config/brocli/accounts.token
+```
+
+Software rendering remains available. Check CPU, RAM and GPU usage as
+you add accounts, especially if you see a software rendering warning.
+By default up to five headless accounts share a browser. Each gets its
+own temporary context, window and keepalive timer. Accounts using a
+different graphics backend start in a separate group. A browser crash
+can end all sessions in its group. Both `--full-speed` and `--headed`
+use one browser per account.
+
+Add `--stats` for a report every 10 seconds.
+
+```sh
+./brocli --stats 123456789 ~/.config/brocli/accounts.token
+```
+
+The report counts loaded sessions and browser instances. A loaded page
+does not confirm an in-game join. CPU and RAM come from Linux /proc.
+GPU utilization and VRAM are reported per device when nvidia-smi is
+available. These measurements include other applications on the host.
+Missing metrics show as n/a. brocli does not assign sessions to GPUs.
+
+To test grouping and canvas input on a local page without credentials,
+run `BROCLI_TEST_CHROME="$(command -v chromium)" go test ./cmd/brocli -run TestSharedWindows -count=1` with Chromium installed.
 
 ## Ubuntu development container
 

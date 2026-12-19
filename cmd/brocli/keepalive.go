@@ -32,11 +32,15 @@ const gameClickTarget = `(() => {
 })()`
 
 func (logs sessionLog) clickGame(ctx context.Context) {
-	point, err := chromedp.Run(ctx, chromedp.Evaluate[[]float64](gameClickTarget))
+	if err := clickCanvas(ctx, gameClickTarget); err != nil && ctx.Err() != context.Canceled {
+		logs.err.Println("Could not send Web Play keepalive click.")
+	}
+}
+
+func clickCanvas(ctx context.Context, target string) error {
+	point, err := chromedp.Run(ctx, chromedp.Evaluate[[]float64](target))
 	if err == nil && len(point) == 2 {
 		err = chromedp.Do(ctx, chromedp.MouseClickXY(point[0], point[1]))
 	}
-	if err != nil && ctx.Err() != context.Canceled {
-		logs.err.Println("Could not send Web Play keepalive click.")
-	}
+	return err
 }

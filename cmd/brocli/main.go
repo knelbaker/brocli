@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -72,7 +73,8 @@ type sessionLog struct {
 	out, err *log.Logger
 }
 
-func launchAll(ctx context.Context, accounts []account, launch func(context.Context, string, sessionLog) error) error {
+func launchAll(ctx context.Context, accounts []account, launch func(context.Context, string, sessionLog, func()) error) error {
+	starting := make(chan struct{}, 2)
 	results := make(chan error, len(accounts))
 	for _, a := range accounts {
 		go func() {
@@ -81,7 +83,19 @@ func launchAll(ctx context.Context, accounts []account, launch func(context.Cont
 				prefix = fmt.Sprintf("[line %d] ", a.line)
 			}
 			logs := sessionLog{log.New(os.Stdout, prefix, 0), log.New(os.Stderr, prefix, 0)}
-			err := launch(ctx, a.token, logs)
+			select {
+			case starting <- struct{}{}:
+			case <-ctx.Done():
+				results <- nil
+				return
+			}
+			// A launch can fail before it signals readiness, including during fallback.
+			ready := sync.OnceFunc(func() { <-starting })
+			var err error
+			if ctx.Err() == nil {
+				err = launch(ctx, a.token, logs, ready)
+			}
+			ready()
 			if ctx.Err() != nil {
 				err = nil
 			}
@@ -118,6 +132,8 @@ func setSession(ctx context.Context, token string) error {
 
 type launchConfig struct {
 	headed       bool
+	lowPower     bool
+	stats        bool
 	byUser       bool
 	id           string
 	vipServerURL string
@@ -125,10 +141,12 @@ type launchConfig struct {
 }
 
 func parseArgs(args []string) (launchConfig, error) {
-	const usage = "usage: brocli [--headed] [--vip-server-url <url>] <place-id> <token-file>\n       brocli [--headed] --user <user-id> <token-file>"
+	const usage = "usage: brocli [--headed] [--full-speed] [--stats] [--vip-server-url <url>] <place-id> <token-file>\n       brocli [--headed] [--full-speed] [--stats] --user <user-id> <token-file>"
 	flags := flag.NewFlagSet("brocli", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	headed := flags.Bool("headed", false, "open a visible browser")
+	stats := flags.Bool("stats", false, "report session and host resource usage")
+	fullSpeed := flags.Bool("full-speed", false, "use the normal viewport and animation rate")
 	byUser := flags.Bool("user", false, "resolve a player's current server")
 	vipServerURL := flags.String("vip-server-url", "", "VIP server invite URL")
 	if err := flags.Parse(args); err != nil {
@@ -149,6 +167,8 @@ func parseArgs(args []string) (launchConfig, error) {
 	}
 	cfg := launchConfig{
 		headed:       *headed,
+		stats:        *stats,
+		lowPower:     !*headed && !*fullSpeed,
 		byUser:       *byUser,
 		id:           args[0],
 		vipServerURL: *vipServerURL,
@@ -189,7 +209,14 @@ func run(parent context.Context, args []string) error {
 	backend := os.Getenv("BROCLI_VULKAN_ANGLE")
 	base := baseOptions(cfg.headed)
 	fmt.Printf("Starting %d session(s). Press Ctrl+C to close all.\n", len(accounts))
-	return launchAll(parent, accounts, func(ctx context.Context, token string, logs sessionLog) error {
+	var pool browserPool
+	if cfg.stats {
+		monitor, stop := context.WithCancel(parent)
+		defer stop()
+		go pool.stats.monitor(monitor, len(accounts))
+	}
+	shared := cfg.lowPower && len(accounts) > 1
+	return launchAll(parent, accounts, func(ctx context.Context, token string, logs sessionLog, ready func()) error {
 		resolver := helpers.NewWithToken(token)
 		var link string
 		var err error
@@ -207,18 +234,22 @@ func run(parent context.Context, args []string) error {
 		}
 		return logs.withGPUFallback(ctx, cfg.headed, backend, func(mode string) error {
 			opts := graphicsOptions(base, cfg.headed, mode)
-			return logs.runBrowser(ctx, token, destination.Query().Get("placeId"), link, cfg.headed, opts, mode == "" || mode == "swiftshader")
+			session, closeSession, err := pool.open(ctx, mode, opts, shared)
+			if err != nil {
+				return err
+			}
+			defer closeSession()
+			return logs.runBrowser(ctx, session, token, destination.Query().Get("placeId"), link, cfg, mode == "" || mode == "swiftshader", ready, &pool.stats)
 		})
 	})
 }
 
-func (logs sessionLog) runBrowser(parent context.Context, token, placeID, url string, headed bool, opts []chromedp.ExecAllocatorOption, allowSoftware bool) error {
-	alloc, release := chromedp.NewExecAllocator(parent, opts...)
-	defer release()
-	ctx, closeBrowser := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
-	defer closeBrowser()
-	if err := chromedp.Do(ctx); err != nil {
-		return fmt.Errorf("cannot start Chrome or Chromium: %w", err)
+func (logs sessionLog) runBrowser(parent, ctx context.Context, token, placeID, url string, cfg launchConfig, allowSoftware bool, ready func(), stats *sessionStats) error {
+	headed := cfg.headed
+	if cfg.lowPower {
+		if err := configureLowPower(ctx); err != nil {
+			return fmt.Errorf("cannot configure low power mode: %w", err)
+		}
 	}
 	if err := setSession(ctx, token); err != nil {
 		return err
@@ -255,7 +286,10 @@ func (logs sessionLog) runBrowser(parent context.Context, token, placeID, url st
 			return err
 		}
 	}
+	ready()
 	if loadErr == nil {
+		stats.active.Add(1)
+		defer stats.active.Add(-1)
 		go keepGameActive(ctx, logs.clickGame)
 	}
 	logs.printDetails(ctx, token, placeID)
