@@ -1,0 +1,1 @@
+go build -o brocli ./cmd/brocli

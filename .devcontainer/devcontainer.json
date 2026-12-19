@@ -1,0 +1,15 @@
+{
+  "name": "brocli · Ubuntu 24.04",
+  "dockerComposeFile": "../compose.yaml",
+  "service": "dev",
+  "workspaceFolder": "/workspaces/brocli",
+  "remoteUser": "pwuser",
+  "updateRemoteUserUID": false,
+  "shutdownAction": "none",
+  "postCreateCommand": "go mod download",
+  "customizations": {
+    "vscode": {
+      "extensions": ["golang.go"]
+    }
+  }
+}

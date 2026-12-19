@@ -209,8 +209,18 @@ func browserOptions(headed bool) []chromedp.ExecAllocatorOption {
 		fmt.Fprintln(os.Stderr, "Warning: experimental WebGPU enabled. Chromium may allow blocked adapters.")
 		opts = append(opts, chromedp.Flag("enable-unsafe-webgpu", true))
 	}
-	if os.Getenv("BROCLI_VULKAN_ANGLE") != "0" {
+	switch os.Getenv("BROCLI_VULKAN_ANGLE") {
+	case "0":
+		// Let Chromium choose the graphics backend.
+	case "1":
 		opts = append(opts, chromedp.Flag("use-angle", "vulkan"))
+	default:
+		opts = append(opts,
+			chromedp.Flag("use-gl", "angle"),
+			chromedp.Flag("use-angle", "swiftshader"),
+			chromedp.Flag("use-vulkan", "swiftshader"),
+			chromedp.Flag("enable-features", "Vulkan"),
+		)
 	}
 	return opts
 }

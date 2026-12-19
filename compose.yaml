@@ -1,0 +1,22 @@
+services:
+  dev:
+    build: .
+    init: true
+    shm_size: 2gb
+    ports:
+      - "127.0.0.1:6080:6080"
+    healthcheck:
+      test: ["CMD-SHELL", "xdpyinfo >/dev/null && curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - seccomp=./.devcontainer/seccomp.json
+    volumes:
+      - .:/workspaces/brocli
+      - go-path:/home/pwuser/go
+      - go-build:/home/pwuser/.cache/go-build
+
+volumes:
+  go-path:
+  go-build:

@@ -29,6 +29,47 @@ uses the same token to look up the Roblox username and requested place name.
 If a lookup fails, it prints a diagnostic and keeps the browser open.
 These details do not confirm an in-game join or track teleports.
 
+## Ubuntu development container
+
+Start Docker Desktop or Docker Engine with Compose v2. From the repository root run
+
+```sh
+docker compose up -d --build --wait dev
+```
+
+Open [noVNC](http://127.0.0.1:6080/) and click **Connect**.
+Anyone who can reach port 6080 can control the desktop without a password.
+Keep the host port bound to loopback and avoid forwarding it.
+
+Open Chromium from the XFCE applications menu or press Alt+F2 and enter
+`chromium`. You can disconnect and reconnect without closing the desktop.
+Stopping the container ends the session. To use a shell on the same display,
+run `docker compose exec dev bash` from the host. The launcher's `--headed`
+option opens windows there. Headless commands remain available.
+
+Alternatively, open this folder in VS Code and select **Dev Containers: Reopen in Container**.
+Both workflows use the same non-root Ubuntu 24.04 service. It stays up after
+VS Code closes. Run `docker compose down` on the host to stop it. Go modules
+and build caches persist in named volumes.
+
+Inside the container, check Go and Chromium without signing into Roblox.
+
+```sh
+go test ./...
+go build -o /tmp/brocli ./cmd/brocli
+chromium --headless --dump-dom 'data:text/html,<p>ready</p>'
+```
+
+The repository is mounted read-write, including ignored files. Keep credentials
+outside the checkout. The image build excludes the workspace contents.
+For a virtual display, prefix a command with `xvfb-run -a`. This does not
+open a desktop window on the host. Mesa Vulkan is installed, but hardware
+acceleration and WebGPU availability depend on the Docker host.
+
+The container uses [Playwright's Ubuntu browser image](https://playwright.dev/docs/docker)
+and the [Moby default seccomp profile](https://github.com/moby/profiles/blob/main/seccomp/default.json)
+with Playwright's extra namespace rules for Chromium's sandbox.
+
 ## Inspect a launch
 
 From a terminal on your Linux desktop, run
@@ -53,12 +94,12 @@ the failure in the window.
 
 ## WebGPU on Linux
 
-Both modes request GPU acceleration and enable experimental WebGPU by
-default. This can bypass Chromium's adapter blocklist. Set
-`BROCLI_UNSAFE_WEBGPU=0` to disable the experimental flag.
-
-Both modes use Vulkan for ANGLE by default, even when a display is
-available. Set `BROCLI_VULKAN_ANGLE=0` to let Chromium choose the backend.
+Both modes use CPU rendering through SwiftShader by default, with
+`--use-gl=angle --use-angle=swiftshader --use-vulkan=swiftshader --enable-features=Vulkan`.
+Set `BROCLI_VULKAN_ANGLE=0` for Chromium's automatic backend selection or
+`BROCLI_VULKAN_ANGLE=1` for the previous Vulkan ANGLE backend.
+Experimental WebGPU is enabled by default and can bypass Chromium's adapter
+blocklist. Set `BROCLI_UNSAFE_WEBGPU=0` to disable the experimental flag.
 
 Headed mode leaves WebGPU device creation to Web Play. Check **Graphics
 Feature Status** and **Problems Detected** in `chrome://gpu` in the same
