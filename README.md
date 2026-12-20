@@ -3,27 +3,49 @@
 Open Roblox Web Play in an isolated browser context for each account on Linux.
 
 ```sh
-brocli [--headed] [--full-speed] [--stats] [--tui] [--vip-server-url <url>] <place-id> <token-file>
-brocli [--headed] [--full-speed] [--stats] [--tui] --user <user-id> <token-file>
+brocli [--headed] [--full-speed] [--stats] [--no-tui] [--vip-server-url <url>] <place-id> [file-or-directory]
+brocli [--headed] [--full-speed] [--stats] [--no-tui] --user <user-id> [file-or-directory]
 ```
 
 Install Chrome or Chromium and run as a regular user. To build from source
 with Go 1.25 or later, run `go build -o brocli ./cmd/brocli`.
 
-Save one raw `.ROBLOSECURITY` cookie value per line in a private text file
-outside the repository. Use accounts you control. Omit the cookie name
-and quotes. Single-token files still work. Blank lines are ignored.
-Treat this file like a password.
+The dashboard opens by default. With just a destination, choose accounts
+from the current directory. Pass a directory to browse it, or pass a file
+to launch its accounts immediately. Use `--no-tui` with a file for plain
+log output. The explicit `--tui` flag still works.
 
-```sh
-chmod 600 ~/.config/brocli/accounts.token
-./brocli 123456789 ~/.config/brocli/accounts.token
-./brocli --headed --user 123456 ~/.config/brocli/accounts.token
-./brocli --headed --vip-server-url 'https://www.roblox.com/share?code=YOUR_CODE&type=Server' 15532962292 ~/.config/brocli/accounts.token
+### Accounts and groups
+
+Save each account's raw `.ROBLOSECURITY` cookie value in its own private
+`.token` file outside the repository. Omit the cookie name and quotes.
+Use accounts you control and treat the files like passwords.
+
+To launch a group, put one `.token` path per line in a `.tokens` file.
+For example, `~/.config/brocli/team.tokens` might contain
+
+```text
+alice.token
+bob.token
+extra/charlie.token
 ```
 
-brocli checks the file format before launching any browsers. Each nonblank
-line supplies one session with separate cookies and storage. For player and share-link
+Paths are relative to the group file's directory unless absolute.
+Blank lines and lines starting with `#` are ignored. Groups cannot
+include other groups. The whole list is validated before launch.
+Repeated tokens in a group are launched once. Older raw multi-account
+files can still be passed explicitly under a name such as `accounts.txt`.
+
+```sh
+chmod 600 ~/.config/brocli/*.token
+./brocli 123456789
+./brocli 123456789 ~/.config/brocli/
+./brocli 123456789 ~/.config/brocli/team.tokens
+./brocli --headed --user 123456 ~/.config/brocli/alice.token
+./brocli --headed --vip-server-url 'https://www.roblox.com/share?code=YOUR_CODE&type=Server' 15532962292 ~/.config/brocli/alice.token
+```
+
+Each session has separate cookies and storage. For player and share-link
 lookups, each session uses its own account to resolve the destination before
 opening the full Web Play URL. Up to two accounts start at a time. Each startup slot
 opens again after the page load and any WebGPU check, or on failure.
@@ -50,7 +72,7 @@ has trouble, use `--full-speed` to restore the browser's normal viewport
 and animation rate. Visible windows (`--headed`) already use those settings.
 
 ```sh
-./brocli --full-speed 123456789 ~/.config/brocli/accounts.token
+./brocli --full-speed 123456789 ~/.config/brocli/team.tokens
 ```
 
 Software rendering remains available. Check CPU, RAM and GPU usage as
@@ -64,13 +86,35 @@ use one browser per account.
 ### Live dashboard
 
 ```sh
-./brocli --tui 123456789 ~/.config/brocli/accounts.token
+./brocli 123456789 ~/.config/brocli/
 ```
 
 Use an interactive terminal with `stty` and at least 56 columns by 10 rows.
 Move with ↑/↓ or `k`/`j`, jump to the first or last account with `g`/`G`,
 and press `q` or Ctrl+C to close all sessions. With both `--tui` and
 `--stats`, the dashboard takes precedence and disables FPS sampling.
+
+The picker shows each account's Roblox username alongside its filename.
+Opening a directory starts background lookups for individual `.token`
+files using Roblox's authenticated user endpoint. Successful results
+are cached in memory until you quit. Groups and folders show their names.
+Press `r` to retry unavailable names.
+
+In the picker, use ↑/↓ or `k`/`j` to select a file or folder. Press
+Space to launch an account or group and Enter to open a folder. Backspace moves
+up a directory, `r` refreshes the list and Esc returns to the dashboard
+when it has accounts.
+
+| Dashboard key | Action |
+| --- | --- |
+| `a` | Open the picker to spawn more accounts or groups. |
+| `x` | Stop the selected session or cancel its launch. Other windows sharing Chromium stay open. |
+| `s` | Start a stopped account or retry a failed one with the original launch options. |
+| `r` | Retry an unresolved username for the selected account without restarting it. |
+
+Launching overlapping groups skips active tokens and restarts stopped
+ones. Each account has its own row. The dashboard stays open when the
+last account stops. Stopping an account leaves its file untouched.
 
 For the full layout, use a UTF-8 terminal with 256 colors and at least
 76 columns. The Host graph shows the last 24 CPU readings, oldest on the
@@ -81,7 +125,7 @@ The header shows the selected account’s requested place and WebGPU adapter.
 It uses the place ID until a name is available. On NVIDIA adapters, terminals
 at least 76 columns wide also show the Linux driver version when available.
 
-Rows follow token-file line order and show the username when available.
+Rows show the account filename until the username is available.
 Running means the Web Play page loaded. A successful in-game join is
 not verified. Resource readings refresh about every two seconds.
 
@@ -100,10 +144,10 @@ not verified. Resource readings refresh about every two seconds.
 
 ### Periodic reports
 
-Add `--stats` for a report every 10 seconds.
+Use `--stats` with a file for plain text reports every 10 seconds.
 
 ```sh
-./brocli --stats 123456789 ~/.config/brocli/accounts.token
+./brocli --stats 123456789 ~/.config/brocli/team.tokens
 ```
 
 The report counts loaded sessions and browser instances. A loaded page

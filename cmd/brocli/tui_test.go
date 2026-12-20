@@ -45,14 +45,14 @@ func TestDashboardSharedTotals(t *testing.T) {
 	m := measurements{browsers: map[int]browserSample{
 		123: {rss: 4096, cpu: 75, valid: true}, 456: {rss: 2048, cpu: 50, valid: true},
 	}}
-	frame := renderDashboard(rows, m, 0, 80, 24)
+	frame := renderDashboard(rows, m, 0, 80, 24, "")
 	for _, s := range []string{"2/3 running", "2 browsers", "125%", "6 MiB", "Alice", "Bob", "75%", "4 MiB"} {
 		if !strings.Contains(frame, s) {
 			t.Fatalf("missing %q in %s", s, frame)
 		}
 	}
 	delete(m.browsers, 456)
-	frame = renderDashboard(rows, m, 2, 56, 10)
+	frame = renderDashboard(rows, m, 2, 56, 10, "")
 	if strings.Contains(frame, "Alice") || !strings.Contains(frame, "line 9") || !strings.Contains(frame, "CPU n/a") || !strings.Contains(frame, "RSS n/a") {
 		t.Fatal(frame)
 	}
@@ -64,7 +64,7 @@ func TestDashboardLifecycle(t *testing.T) {
 	if d.snapshot()[0].state != "Queued" {
 		t.Fatal(d.snapshot())
 	}
-	err := launchAll(t.Context(), d, accounts, func(ctx context.Context, token string, logs sessionLog, ready func()) error {
+	launch := func(ctx context.Context, token string, logs sessionLog, ready func()) error {
 		logs.out.Println(token)
 		ready()
 		if token == accounts[0].token {
@@ -72,12 +72,16 @@ func TestDashboardLifecycle(t *testing.T) {
 		}
 		logs.row.setName("Bob\033[2J")
 		return nil
-	})
-	rows := d.snapshot()
-	if err == nil || rows[0].state != "Failed" || rows[1].state != "Stopped" {
-		t.Fatal(rows, err)
 	}
-	frame := renderDashboard(rows, measurements{}, 0, 80, 24)
+	for i := range accounts {
+		d.start(t.Context(), i, launch)
+	}
+	d.sessions.Wait()
+	rows := d.snapshot()
+	if rows[0].state != "Failed" || rows[1].state != "Stopped" {
+		t.Fatal(rows)
+	}
+	frame := renderDashboard(rows, measurements{}, 0, 80, 24, "")
 	if strings.Contains(frame, "token") || strings.Contains(frame, "\033[2J") || !strings.Contains(frame, "Failed while resolving") {
 		t.Fatal(frame)
 	}
@@ -89,7 +93,7 @@ func TestDashboardSizes(t *testing.T) {
 	m := measurements{pages: map[context.Context]pageSample{t.Context(): {busy: "50.0%", heap: "1234.5"}}, history: strings.Repeat("▆", 24)}
 	for _, size := range [][2]int{{56, 10}, {75, 15}, {76, 16}, {80, 24}, {140, 40}} {
 		w, h := size[0], size[1]
-		frame := strip.ReplaceAllString(renderDashboard(rows, m, 0, w, h), "")
+		frame := strip.ReplaceAllString(renderDashboard(rows, m, 0, w, h, ""), "")
 		lines := strings.Split(frame, "\r\n")
 		if len(lines) != h || !strings.Contains(frame, "JS MiB") || !strings.Contains(frame, "1234.5") || !utf8.ValidString(frame) {
 			t.Fatalf("%v: %s", size, frame)
@@ -123,7 +127,7 @@ func TestDashboardTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	header := func(i, width int) string {
-		frame := renderDashboard(d.snapshot(), measurements{nvidiaDriver: "620.73.04"}, i, width, 10)
+		frame := renderDashboard(d.snapshot(), measurements{nvidiaDriver: "620.73.04"}, i, width, 10, "")
 		line, _, _ := strings.Cut(frame, "\r\n")
 		return line
 	}

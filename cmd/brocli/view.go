@@ -73,15 +73,20 @@ func statusStyle(state string) (int, string) {
 }
 
 func accountLabel(r accountState, limit int) string {
-	name := strings.Map(func(c rune) rune {
+	name := r.name
+	if name == "" {
+		name = fmt.Sprintf("line %d", r.line)
+	}
+	return shortLabel(name, limit)
+}
+
+func shortLabel(name string, limit int) string {
+	name = strings.Map(func(c rune) rune {
 		if c < 32 || c > 126 {
 			return '?'
 		}
 		return c
-	}, r.name)
-	if name == "" {
-		name = fmt.Sprintf("line %d", r.line)
-	}
+	}, name)
 	if len(name) > limit {
 		name = name[:limit-1] + "…"
 	}
@@ -126,6 +131,9 @@ func (s *screen) title(rows []accountState, selected int, driver string) {
 	}
 	if place == "" {
 		place = "Resolving place..."
+		if r.state == "Failed" || r.state == "Stopped" {
+			place = "No active place"
+		}
 	}
 	adapter, adapterExtra := headerText(available(r.adapter), 22)
 	if s.width >= 75 && driver != "" && strings.HasPrefix(strings.ToLower(adapter), "nvidia") {
@@ -140,7 +148,7 @@ func (s *screen) title(rows []accountState, selected int, driver string) {
 	s.end(base)
 }
 
-func renderDashboard(rows []accountState, m measurements, selected, width, height int) string {
+func renderDashboard(rows []accountState, m measurements, selected, width, height int, notice string) string {
 	s := screen{width: max(0, width-1)}
 	s.WriteString("\033[H")
 	if width < 56 || height < 10 {
@@ -226,7 +234,7 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 	if showPID {
 		nameWidth -= 9
 	}
-	s.put(muted, base, fmt.Sprintf(" %5s  %-*s  %-12s", "LINE", nameWidth, "ACCOUNT", "STATUS"))
+	s.put(muted, base, fmt.Sprintf(" %5s  %-*s  %-12s", "ID", nameWidth, "ACCOUNT", "STATUS"))
 	s.put(muted, base, " ANTI-AFK")
 	if showPID {
 		s.put(muted, base, "      PID")
@@ -282,8 +290,12 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 	}
 	r := rows[selected]
 	s.put(base, lilac, " ◆ ")
-	if r.failure != "" {
+	if notice != "" {
+		s.put(gold, panel, " "+notice)
+	} else if r.failure != "" {
 		s.put(coral, panel, " "+r.failure)
+	} else if r.usernameProblem != "" {
+		s.put(gold, panel, " Username lookup: "+shortLabel(r.usernameProblem, 20)+"  ·  r retry")
 	} else if r.pid != 0 {
 		pct, mem := m.totals(map[int]int{r.pid: 1})
 		s.put(bright, panel, fmt.Sprintf(" PID %d   CPU %s   RSS %s", r.pid, pct, mem))
@@ -295,9 +307,17 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 	}
 	s.end(panel)
 	s.put(cyan, base, fmt.Sprintf(" %d/%d   j/k", selected+1, len(rows)))
-	s.put(muted, base, " move   ")
-	s.put(cyan, base, "g/G")
-	s.put(muted, base, " first/last   ")
+	s.put(muted, base, " move  ")
+	s.put(coral, base, "x")
+	s.put(muted, base, " stop  ")
+	s.put(mint, base, "s")
+	s.put(muted, base, " start  ")
+	s.put(cyan, base, "a")
+	s.put(muted, base, " spawn  ")
+	if wide {
+		s.put(cyan, base, "g/G")
+		s.put(muted, base, " first/last  ")
+	}
 	s.put(cyan, base, "q")
 	s.put(muted, base, " quit")
 	s.end(base)

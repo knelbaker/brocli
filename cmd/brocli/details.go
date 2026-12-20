@@ -38,22 +38,28 @@ func lookup(ctx context.Context, url, token string, result any) error {
 	return nil
 }
 
-func (logs sessionLog) printDetails(ctx context.Context, token, placeID string) {
+func lookupUsername(ctx context.Context, token string) (string, error) {
 	var user struct{ Name string }
-	err := lookup(ctx, "https://users.roblox.com/v1/users/authenticated", token, &user)
-	if err != nil {
-		logs.out.Printf("Username: unavailable (%v)\n", err)
-	} else if user.Name == "" {
-		logs.out.Println("Username: unavailable (missing name)")
-	} else {
-		if logs.row != nil {
-			logs.row.setName(user.Name)
-		}
-		logs.out.Printf("Username: %q\n", user.Name)
+	if err := lookup(ctx, "https://users.roblox.com/v1/users/authenticated", token, &user); err != nil {
+		return "", err
 	}
+	if user.Name == "" {
+		return "", errors.New("missing name")
+	}
+	return user.Name, nil
+}
 
+func (logs sessionLog) printDetails(ctx context.Context, token, placeID string) {
+	// Interactive sessions resolve names independently, before browser startup.
+	if logs.row == nil {
+		if name, err := lookupUsername(ctx, token); err != nil {
+			logs.out.Printf("Username: unavailable (%v)\n", err)
+		} else {
+			logs.out.Printf("Username: %q\n", name)
+		}
+	}
 	var places []struct{ Name string }
-	err = lookup(ctx, "https://games.roblox.com/v1/games/multiget-place-details?placeIds="+placeID, token, &places)
+	err := lookup(ctx, "https://games.roblox.com/v1/games/multiget-place-details?placeIds="+placeID, token, &places)
 	if err != nil {
 		logs.out.Printf("Requested place: %s (name unavailable, %v)\n", placeID, err)
 	} else if len(places) == 0 || places[0].Name == "" {

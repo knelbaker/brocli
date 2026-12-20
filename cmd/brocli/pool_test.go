@@ -35,8 +35,14 @@ if(e.isTrusted && e.clientX===160 && e.clientY===90) clicks++
 	var windows []context.Context
 	var closes []func()
 	target := strings.Replace(gameClickTarget, "https://play.roblox.com", server.URL, 1)
+	firstCtx, stopFirst := context.WithCancel(parent)
+	defer stopFirst()
 	for i := 0; i < 20; i++ {
-		ctx, closeWindow, err := pool.open(parent, "swiftshader", opts, true)
+		accountCtx := parent
+		if i == 0 {
+			accountCtx = firstCtx
+		}
+		ctx, closeWindow, err := pool.open(parent, accountCtx, "swiftshader", opts, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -70,6 +76,12 @@ if(e.isTrusted && e.clientX===160 && e.clientY===90) clicks++
 			t.Fatal(err)
 		}
 		check(i, 1)
+	}
+	stopFirst()
+	select {
+	case <-windows[0].Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("window did not stop")
 	}
 	closes[0]()
 	for i := 1; i < len(windows); i++ {

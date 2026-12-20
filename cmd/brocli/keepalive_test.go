@@ -19,7 +19,7 @@ func TestKeepGameActive(t *testing.T) {
 		row.status("Running", nil)
 		check := func(want string) {
 			t.Helper()
-			frame := renderDashboard(d.snapshot(), measurements{}, 0, 80, 24)
+			frame := renderDashboard(d.snapshot(), measurements{}, 0, 80, 24, "")
 			if !strings.Contains(frame, want) {
 				t.Fatalf("expected %q in %s", want, frame)
 			}
@@ -62,7 +62,7 @@ func TestAccountCountdown(t *testing.T) {
 		}
 		time.Sleep(500 * time.Millisecond)
 		for _, width := range []int{56, 65, 80} {
-			frame := renderDashboard(d.snapshot(), measurements{}, 0, width, 16)
+			frame := renderDashboard(d.snapshot(), measurements{}, 0, width, 16, "")
 			for _, want := range []string{"ANTI-AFK", "13:30", "15:00"} {
 				if !strings.Contains(frame, want) {
 					t.Fatalf("missing %s in %s", want, frame)

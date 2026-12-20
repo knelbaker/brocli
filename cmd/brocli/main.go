@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -35,8 +36,8 @@ func main() {
 }
 
 type account struct {
-	line  int
-	token string
+	line          int
+	token, source string
 }
 
 func readAccounts(r io.Reader) ([]account, error) {
@@ -74,43 +75,41 @@ type sessionLog struct {
 	row      *accountRow
 }
 
-func launchAll(ctx context.Context, ui *dashboard, accounts []account, launch func(context.Context, string, sessionLog, func()) error) error {
+type launchFunc func(context.Context, string, sessionLog, func()) error
+
+func launchOne(ctx context.Context, starting chan struct{}, token string, logs sessionLog, launch launchFunc) error {
+	select {
+	case starting <- struct{}{}:
+	case <-ctx.Done():
+		return nil
+	}
+	// A launch can fail before it signals readiness, including during fallback.
+	ready := sync.OnceFunc(func() { <-starting })
+	defer ready()
+	if ctx.Err() != nil {
+		return nil
+	}
+	logs.row.status("Resolving", nil)
+	err := launch(ctx, token, logs, ready)
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+func launchAll(ctx context.Context, accounts []account, launch launchFunc) error {
 	starting := make(chan struct{}, 2)
 	results := make(chan error, len(accounts))
-	for i, a := range accounts {
+	for _, a := range accounts {
 		go func() {
 			prefix := ""
 			if len(accounts) > 1 {
 				prefix = fmt.Sprintf("[line %d] ", a.line)
 			}
 			logs := sessionLog{out: log.New(os.Stdout, prefix, 0), err: log.New(os.Stderr, prefix, 0)}
-			if ui != nil {
-				logs.row = ui.rows[i]
-				logs.out = log.New(io.Discard, "", 0)
-				logs.err = log.New(io.Discard, "", 0)
-			}
-			select {
-			case starting <- struct{}{}:
-			case <-ctx.Done():
-				results <- nil
-				return
-			}
-			// A launch can fail before it signals readiness, including during fallback.
-			ready := sync.OnceFunc(func() { <-starting })
-			var err error
-			if ctx.Err() == nil {
-				logs.row.status("Resolving", nil)
-				err = launch(ctx, a.token, logs, ready)
-			}
-			ready()
-			if ctx.Err() != nil {
-				err = nil
-			}
+			err := launchOne(ctx, starting, a.token, logs, launch)
 			if err != nil {
-				logs.row.status("Failed", nil)
 				logs.err.Println("brocli:", err)
-			} else {
-				logs.row.status("Stopped", nil)
 			}
 			results <- err
 		}()
@@ -152,11 +151,12 @@ type launchConfig struct {
 }
 
 func parseArgs(args []string) (launchConfig, error) {
-	const usage = "usage: brocli [--headed] [--full-speed] [--stats] [--tui] [--vip-server-url <url>] <place-id> <token-file>\n       brocli [--headed] [--full-speed] [--stats] [--tui] --user <user-id> <token-file>"
+	const usage = "usage: brocli [--headed] [--full-speed] [--stats] [--no-tui] [--vip-server-url <url>] <place-id> [file-or-directory]\n       brocli [--headed] [--full-speed] [--stats] [--no-tui] --user <user-id> [file-or-directory]\n       choose .token or .tokens files interactively by default. --no-tui and --stats require a file"
 	flags := flag.NewFlagSet("brocli", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	headed := flags.Bool("headed", false, "open a visible browser")
-	tui := flags.Bool("tui", false, "show the live account dashboard")
+	tui := flags.Bool("tui", true, "show the live account dashboard")
+	noTUI := flags.Bool("no-tui", false, "use plain log output")
 	stats := flags.Bool("stats", false, "report session and host resource usage")
 	fullSpeed := flags.Bool("full-speed", false, "use the normal viewport and animation rate")
 	byUser := flags.Bool("user", false, "resolve a player's current server")
@@ -164,13 +164,23 @@ func parseArgs(args []string) (launchConfig, error) {
 	if err := flags.Parse(args); err != nil {
 		return launchConfig{}, errors.New(usage)
 	}
-	var vipSet bool
+	var vipSet, explicitTUI bool
 	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "tui" {
+			explicitTUI = true
+		}
 		if f.Name == "vip-server-url" {
 			vipSet = true
 		}
 	})
+	if explicitTUI && *tui && *noTUI {
+		return launchConfig{}, errors.New("choose either --tui or --no-tui")
+	}
+	interactive := *tui && !*noTUI && (!*stats || explicitTUI)
 	args = flags.Args()
+	if interactive && len(args) == 1 {
+		args = append(args, ".")
+	}
 	if len(args) != 2 || (*byUser && vipSet) {
 		return launchConfig{}, errors.New(usage)
 	}
@@ -180,7 +190,7 @@ func parseArgs(args []string) (launchConfig, error) {
 	cfg := launchConfig{
 		headed:       *headed,
 		stats:        *stats,
-		tui:          *tui,
+		tui:          interactive,
 		lowPower:     !*headed && !*fullSpeed,
 		byUser:       *byUser,
 		id:           args[0],
@@ -206,14 +216,15 @@ func run(parent context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.Open(cfg.tokenFile)
-	if err != nil {
-		return errors.New("cannot open token file")
-	}
-	accounts, err := readAccounts(file)
-	file.Close()
-	if err != nil {
-		return err
+	var accounts []account
+	directory := filepath.Dir(cfg.tokenFile)
+	if info, e := os.Stat(cfg.tokenFile); cfg.tui && e == nil && info.IsDir() {
+		directory = cfg.tokenFile
+	} else {
+		accounts, err = loadAccounts(cfg.tokenFile)
+		if err != nil {
+			return err
+		}
 	}
 
 	if cfg.headed && runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
@@ -224,29 +235,12 @@ func run(parent context.Context, args []string) error {
 	var pool browserPool
 	if cfg.lowPower {
 		base = lowPowerOptions(base)
-		if len(accounts) > accountsPerBrowser {
+		if cfg.tui || len(accounts) > accountsPerBrowser {
 			pool.devices = gpuPreferences()
 		}
 	}
-	if cfg.tui {
-		ui := newDashboard(accounts)
-		pool.ui = ui
-		return ui.run(parent, func(ctx context.Context) error {
-			return launchSessions(ctx, accounts, cfg, backend, base, &pool)
-		})
-	}
-	fmt.Printf("Starting %d session(s). Press Ctrl+C to close all.\n", len(accounts))
-	if cfg.stats {
-		monitor, stop := context.WithCancel(parent)
-		defer stop()
-		go pool.stats.monitor(monitor, len(accounts))
-	}
-	return launchSessions(parent, accounts, cfg, backend, base, &pool)
-}
-
-func launchSessions(parent context.Context, accounts []account, cfg launchConfig, backend string, base []chromedp.ExecAllocatorOption, pool *browserPool) error {
-	shared := cfg.lowPower && len(accounts) > 1
-	return launchAll(parent, pool.ui, accounts, func(ctx context.Context, token string, logs sessionLog, ready func()) error {
+	shared := cfg.lowPower && (cfg.tui || len(accounts) > 1)
+	launch := func(ctx context.Context, token string, logs sessionLog, ready func()) error {
 		resolver := helpers.NewWithToken(token)
 		var link string
 		var err error
@@ -267,7 +261,7 @@ func launchSessions(parent context.Context, accounts []account, cfg launchConfig
 		return logs.withGPUFallback(ctx, cfg.headed, backend, func(mode string) error {
 			logs.row.status("Starting", nil)
 			opts := graphicsOptions(base, cfg.headed, mode)
-			session, closeSession, err := pool.open(ctx, mode, opts, shared)
+			session, closeSession, err := pool.open(parent, ctx, mode, opts, shared)
 			if err != nil {
 				return err
 			}
@@ -275,7 +269,18 @@ func launchSessions(parent context.Context, accounts []account, cfg launchConfig
 			logs.row.status("Loading", session)
 			return logs.runBrowser(ctx, session, token, placeID, link, cfg, mode == "" || mode == "swiftshader", ready, &pool.stats)
 		})
-	})
+	}
+	if cfg.tui {
+		pool.ui = newDashboard(accounts)
+		return pool.ui.run(parent, directory, launch)
+	}
+	fmt.Printf("Starting %d session(s). Press Ctrl+C to close all.\n", len(accounts))
+	if cfg.stats {
+		monitor, stop := context.WithCancel(parent)
+		defer stop()
+		go pool.stats.monitor(monitor, len(accounts))
+	}
+	return launchAll(parent, accounts, launch)
 }
 
 func (logs sessionLog) runBrowser(parent, ctx context.Context, token, placeID, url string, cfg launchConfig, allowSoftware bool, ready func(), stats *sessionStats) error {

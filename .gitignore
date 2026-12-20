@@ -4,3 +4,5 @@
 *.token
 token.txt
 /token
+
+*.tokens

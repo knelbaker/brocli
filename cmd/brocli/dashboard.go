@@ -14,27 +14,38 @@ import (
 )
 
 type dashboard struct {
-	rows []*accountRow
+	mu       sync.RWMutex // protects the row list while the sampler reads it
+	rows     []*accountRow
+	accounts []account
+	starting chan struct{}
+	sessions sync.WaitGroup
+	names    *usernameCache
 }
 
 type accountRow struct {
-	mu        sync.Mutex
-	data      accountState
-	nextClick time.Time
+	mu          sync.Mutex
+	data        accountState
+	nextClick   time.Time
+	usernameKey [32]byte
+	cancel      context.CancelFunc
 }
 
 type accountState struct {
 	line, pid                   int
 	clickIn                     time.Duration
 	name, state, failure        string
+	usernameProblem             string
 	placeID, placeName, adapter string
 	ctx                         context.Context
 }
 
 func newDashboard(accounts []account) *dashboard {
-	d := &dashboard{}
-	for _, a := range accounts {
-		row := &accountRow{data: accountState{line: a.line, state: "Queued"}}
+	d := &dashboard{accounts: accounts, starting: make(chan struct{}, 2)}
+	for i, a := range accounts {
+		if a.source != "" {
+			a.line = i + 1
+		}
+		row := &accountRow{data: accountState{line: a.line, name: a.label(), state: "Queued"}}
 		d.rows = append(d.rows, row)
 	}
 	return d
@@ -46,6 +57,12 @@ func (r *accountRow) status(state string, ctx context.Context) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.data.state == "Stopping" {
+		if state != "Failed" && state != "Stopped" {
+			return
+		}
+		state = "Stopped"
+	}
 	if state == "Failed" {
 		r.data.failure = "Failed while " + strings.ToLower(r.data.state)
 		if r.data.state == "Running" {
@@ -92,6 +109,8 @@ func (r *accountRow) scheduleClick(next time.Time) {
 }
 
 func (d *dashboard) snapshot() []accountState {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
 	states := make([]accountState, len(d.rows))
 	now := time.Now()
 	for i, row := range d.rows {
@@ -103,6 +122,14 @@ func (d *dashboard) snapshot() []accountState {
 			states[i].clickIn = (left + time.Second - 1).Truncate(time.Second)
 		}
 		row.mu.Unlock()
+		if d.names != nil {
+			result := d.names.current(row.usernameKey)
+			if result.name != "" {
+				states[i].name = result.name
+			} else if states[i].name == d.accounts[i].label() {
+				states[i].usernameProblem = result.problem
+			}
+		}
 	}
 	return states
 }

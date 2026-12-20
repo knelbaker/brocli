@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -31,13 +32,17 @@ func terminalSize() (int, int) {
 	return width, height
 }
 
-func (d *dashboard) run(parent context.Context, launch func(context.Context) error) error {
+func (d *dashboard) run(parent context.Context, path string, launch launchFunc) error {
+	directory, err := filepath.Abs(path)
+	if err != nil {
+		return errors.New("cannot resolve account directory")
+	}
 	saved, err := stty(os.Stdin, "-g")
 	if err != nil {
-		return errors.New("--tui requires an interactive terminal with stty")
+		return errors.New("dashboard requires an interactive terminal with stty. Use --no-tui with a file for logs")
 	}
 	if _, err := stty(os.Stdout, "size"); err != nil {
-		return errors.New("--tui requires terminal output")
+		return errors.New("dashboard requires terminal output. Use --no-tui with a file for logs")
 	}
 	if _, err := stty(os.Stdin, "-echo", "-icanon", "min", "0", "time", "1"); err != nil {
 		return err
@@ -47,18 +52,35 @@ func (d *dashboard) run(parent context.Context, launch func(context.Context) err
 	defer fmt.Print("\033[0m\033[?25h\033[?1049l")
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	d.names = newUsernameCache(ctx)
+	picker := filePicker{dir: directory, cache: d.names}
+	picking := len(d.accounts) == 0
+	if picking {
+		picker.open(directory)
+	}
 	resize := make(chan os.Signal, 1)
 	signal.Notify(resize, syscall.SIGWINCH)
 	defer signal.Stop(resize)
 	width, height := terminalSize()
-	done := make(chan error, 1)
-	go func() {
-		err := launch(ctx)
-		if err != nil {
-			err = d.failures(err)
+	for i := range d.accounts {
+		d.start(ctx, i, launch)
+	}
+	finish := func() error {
+		cancel()
+		d.sessions.Wait()
+		failed := 0
+		for _, r := range d.snapshot() {
+			if r.state == "Failed" {
+				failed++
+			}
 		}
-		done <- err
-	}()
+		if failed > 0 {
+			return d.failures(fmt.Errorf("%d of %d browser sessions failed", failed, len(d.rows)))
+		}
+		return nil
+	}
+	notice := ""
+	var noticeUntil time.Time
 	updates := make(chan measurements, 1)
 	go func() {
 		tick := time.NewTicker(2 * time.Second)
@@ -85,34 +107,82 @@ func (d *dashboard) run(parent context.Context, launch func(context.Context) err
 	var keys [32]byte
 	for {
 		select {
-		case err := <-done:
-			return err
 		case <-ctx.Done():
-			return <-done
+			return finish()
 		case <-resize:
-			last = nil
+			lastSelected = -1
 			width, height = terminalSize()
 		case m = <-updates:
-			last = nil
+			lastSelected = -1
 		default:
+		}
+		if notice != "" && time.Now().After(noticeUntil) {
+			notice = ""
+			lastSelected = -1
+		}
+		for len(picker.results) > 0 {
+			result := <-picker.results
+			picker.names[result.index] = result.name
+			if picking {
+				lastSelected = -1
+			}
 		}
 		rows := d.snapshot()
 		if selected != lastSelected || !slices.Equal(rows, last) {
-			fmt.Print(renderDashboard(rows, m, selected, width, height))
+			if picking {
+				fmt.Print(picker.view(width, height))
+			} else {
+				fmt.Print(renderDashboard(rows, m, selected, width, height, notice))
+			}
 			last, lastSelected = rows, selected
 		}
 		// VTIME wakes the loop every 100 ms without leaving a blocked input reader.
 		n, err := os.Stdin.Read(keys[:])
 		if err != nil && err != io.EOF {
-			cancel()
-			<-done
+			finish()
 			return err
 		}
-		for _, key := range keys[:n] {
+		for i, key := range keys[:n] {
+			if key == 'q' || key == 3 {
+				return finish()
+			}
+			if picking {
+				lastSelected = -1
+				if key == 27 && i == n-1 && len(d.rows) > 0 {
+					picking = false
+					continue
+				}
+				if file := picker.key(key); file != "" {
+					first, started, err := d.spawn(ctx, file, launch)
+					if err != nil {
+						picker.message = err.Error()
+					} else {
+						selected = first
+						noticeUntil = time.Now().Add(2 * time.Second)
+						notice = fmt.Sprintf("Launching %d session(s)", started)
+						if started == 0 {
+							notice = "Already active"
+						}
+						picking = false
+					}
+				}
+				continue
+			}
+			if notice != "" {
+				notice = ""
+				lastSelected = -1
+			}
 			switch key {
-			case 'q', 3:
-				cancel()
-				return <-done
+			case 'r':
+				go d.names.resolve(d.accounts[selected].token)
+			case 'x':
+				d.stop(selected)
+			case 's':
+				d.start(ctx, selected, launch)
+			case 'a':
+				picker.open(picker.dir)
+				picking = true
+				lastSelected = -1
 			case 'j', 'B':
 				selected = min(len(d.rows)-1, selected+1)
 			case 'k', 'A':

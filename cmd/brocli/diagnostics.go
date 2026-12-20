@@ -32,6 +32,9 @@ func (logs sessionLog) checkBrowserAccount(parent context.Context) {
 		logs.out.Println("Browser account: HTTP 200, username unavailable")
 		return
 	}
+	if logs.row != nil {
+		logs.row.setName(name)
+	}
 	logs.out.Printf("Browser account: %q\n", name)
 }
 
