@@ -55,6 +55,8 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 	defer fmt.Print("\033[0m\033[?25h\033[?1049l")
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	watch := &watcher{capture: browser.StreamSession}
+	defer watch.close()
 	d.names = newUsernameCache(ctx)
 	picker := filePicker{dir: directory, cache: d.names}
 	picking := len(d.accounts) == 0
@@ -107,6 +109,7 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 	var menu *actionMenu
 	var last []accountState
 	lastSelected := -1
+	lastNotice := ""
 	selected := 0
 	var keys [32]byte
 	for {
@@ -136,15 +139,19 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 			lastSelected = -1
 		}
 		rows := d.snapshot()
-		if selected != lastSelected || !slices.Equal(rows, last) {
+		shown := notice
+		if shown == "" {
+			shown = watch.notice()
+		}
+		if selected != lastSelected || shown != lastNotice || !slices.Equal(rows, last) {
 			if picking {
 				fmt.Print(picker.view(width, height))
 			} else if menu != nil {
 				fmt.Print(menu.view(rows[selected], countRunning(rows), width, height))
 			} else {
-				fmt.Print(renderDashboard(rows, m, selected, width, height, notice))
+				fmt.Print(renderDashboard(rows, m, selected, width, height, shown))
 			}
-			last, lastSelected = rows, selected
+			last, lastSelected, lastNotice = rows, selected, shown
 		}
 		// VTIME wakes the loop every 100 ms without leaving a blocked input reader.
 		n, err := os.Stdin.Read(keys[:])
@@ -229,6 +236,17 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 				d.stop(selected)
 			case 's':
 				d.start(ctx, selected, launch)
+			case 'w':
+				if selected < len(rows) {
+					r := rows[selected]
+					label := r.name
+					if label == "" {
+						label = fmt.Sprintf("line %d", r.line)
+					}
+					if err := watch.toggle(r.ctx, label, browser.LiveState(r.state)); err != nil {
+						notice, noticeUntil = err.Error(), time.Now().Add(2*time.Second)
+					}
+				}
 			case 'a':
 				picker.open(picker.dir)
 				picking = true

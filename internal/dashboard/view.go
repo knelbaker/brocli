@@ -341,6 +341,10 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 		s.put(cyan, base, "g/G")
 		s.put(muted, base, " first/last  ")
 	}
+	if s.col+len("w watch  q quit") <= s.width {
+		s.put(cyan, base, "w")
+		s.put(muted, base, " watch  ")
+	}
 	s.put(cyan, base, "q")
 	s.put(muted, base, " quit")
 	s.end(base)

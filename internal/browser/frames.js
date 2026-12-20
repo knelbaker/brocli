@@ -15,7 +15,8 @@
 
     function draw(time) {
         scheduled = false;
-        const fps = loaded === null ? 15 : time - loaded < 60000 ? 5 : 2;
+        // Watching sets the flag to show the session at full rate.
+        const fps = window.__brocliWatched || loaded === null ? 15 : time - loaded < 60000 ? 5 : 2;
         nextTime = time + 1000 / fps;
         // New requests during callbacks belong to the following frame.
         for (const id of Array.from(pending.keys())) {
