@@ -101,7 +101,8 @@ are cached in memory until you quit. Groups and folders show their names.
 Press `r` to retry unavailable names.
 
 In the picker, use ↑/↓ or `k`/`j` to select a file or folder. Press
-Space to launch an account or group and Enter to open a folder. Backspace moves
+Space to mark accounts or groups, then Enter to launch all marked entries. Enter
+on an unmarked file launches it; Enter on an unmarked folder opens it. Backspace moves
 up a directory, `r` refreshes the list and Esc returns to the dashboard
 when it has accounts.
 

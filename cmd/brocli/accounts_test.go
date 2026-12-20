@@ -64,17 +64,23 @@ func TestPicker(t *testing.T) {
 	p := filePicker{}
 	p.open(dir)
 	frame := p.view(56, 10)
-	if len(p.entries) != 3 || !strings.Contains(frame, "Space spawn") || !strings.Contains(frame, "b.tokens") || strings.Contains(frame, "private") {
+	if len(p.entries) != 3 || !strings.Contains(frame, "Space mark") || !strings.Contains(frame, "b.tokens") || strings.Contains(frame, "private") {
 		t.Fatal(frame)
 	}
-	for _, file := range []string{"a.token", "b.tokens"} {
-		if p.key('\r') != "" || p.key('\n') != "" || p.key(' ') != filepath.Join(dir, file) {
-			t.Fatalf("expected Space to spawn %s and Enter to do nothing", file)
+	for range []string{"a.token", "b.tokens"} {
+		if len(p.key(' ')) != 0 {
+			t.Fatal("Space should only mark an entry")
 		}
 		p.key('j')
 	}
+	paths := p.key('\n')
+	if len(paths) != 2 || paths[0] != filepath.Join(dir, "a.token") || paths[1] != filepath.Join(dir, "b.tokens") {
+		t.Fatal(paths)
+	}
+	p.key('r')
+	p.key('G')
 	p.key('\r')
-	if p.dir != filepath.Join(dir, "sub") || p.key('s') != "" {
+	if p.dir != filepath.Join(dir, "sub") || len(p.key('s')) != 0 {
 		t.Fatal(p.dir)
 	}
 	p.key(127)

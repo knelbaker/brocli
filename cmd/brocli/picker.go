@@ -21,6 +21,7 @@ type filePicker struct {
 	dir      string
 	entries  []os.DirEntry
 	selected int
+	marked   map[string]bool
 	message  string
 }
 
@@ -44,6 +45,7 @@ func (p *filePicker) open(dir string) {
 	p.dir = dir
 	p.entries = append(files, folders...)
 	p.selected = 0
+	p.marked = make(map[string]bool)
 	p.loadNames()
 	p.message = ""
 	if len(files) == 0 {
@@ -99,8 +101,8 @@ func (p *filePicker) loadNames() {
 	}
 }
 
-// Return a path only when a file is explicitly chosen.
-func (p *filePicker) key(key byte) string {
+// Return the marked paths when Enter confirms the selection.
+func (p *filePicker) key(key byte) []string {
 	switch key {
 	case 'k', 'A':
 		p.selected = max(0, p.selected-1)
@@ -116,17 +118,29 @@ func (p *filePicker) key(key byte) string {
 		p.open(filepath.Dir(p.dir))
 	case '\n', '\r', ' ', 's':
 		if len(p.entries) == 0 {
-			return ""
+			return nil
 		}
 		entry := p.entries[p.selected]
 		path := filepath.Join(p.dir, entry.Name())
-		if entry.IsDir() {
+		if entry.IsDir() && (key == '\n' || key == '\r') && len(p.marked) == 0 {
 			p.open(path)
-		} else if key == ' ' || key == 's' {
-			return path
+		} else if !entry.IsDir() && (key == ' ' || key == 's') {
+			p.marked[path] = !p.marked[path]
+		} else if key == '\n' || key == '\r' {
+			if len(p.marked) == 0 && !entry.IsDir() {
+				return []string{path}
+			}
+			var paths []string
+			for _, e := range p.entries {
+				candidate := filepath.Join(p.dir, e.Name())
+				if p.marked[candidate] {
+					paths = append(paths, candidate)
+				}
+			}
+			return paths
 		}
 	}
-	return ""
+	return nil
 }
 
 func (p *filePicker) view(width, height int) string {
@@ -159,8 +173,11 @@ func (p *filePicker) view(width, height int) string {
 			kind, fg = "Group", lilac
 		}
 		bg, mark := base, " "
+		if p.marked[filepath.Join(p.dir, e.Name())] {
+			mark = "✓"
+		}
 		if i == p.selected {
-			bg, mark = highlight, "▎"
+			bg = highlight
 		}
 		s.put(fg, bg, fmt.Sprintf("%s  %-11s", mark, kind))
 		name := p.names[i]
@@ -182,7 +199,7 @@ func (p *filePicker) view(width, height int) string {
 		s.put(muted, panel, " .token   one account    .tokens   launch a group")
 	}
 	s.end(panel)
-	s.put(cyan, base, " ↑/↓ move  Space spawn  Enter folder  Backspace up")
+	s.put(cyan, base, " ↑/↓ move  Space mark  Enter spawn/open  Backspace up")
 	s.end(base)
 	s.put(muted, base, " r refresh   Esc dashboard   q quit")
 	s.end(base)

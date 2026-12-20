@@ -152,15 +152,26 @@ func (d *dashboard) run(parent context.Context, path string, launch launchFunc) 
 					picking = false
 					continue
 				}
-				if file := picker.key(key); file != "" {
-					first, started, err := d.spawn(ctx, file, launch)
-					if err != nil {
-						picker.message = err.Error()
+				if files := picker.key(key); len(files) > 0 {
+					startedTotal := 0
+					var spawnErr error
+					for _, file := range files {
+						first, started, err := d.spawn(ctx, file, launch)
+						if err != nil {
+							spawnErr = err
+							continue
+						}
+						if started > 0 && startedTotal == 0 {
+							selected = first
+						}
+						startedTotal += started
+					}
+					if spawnErr != nil {
+						picker.message = spawnErr.Error()
 					} else {
-						selected = first
 						noticeUntil = time.Now().Add(2 * time.Second)
-						notice = fmt.Sprintf("Launching %d session(s)", started)
-						if started == 0 {
+						notice = fmt.Sprintf("Launching %d session(s)", startedTotal)
+						if startedTotal == 0 {
 							notice = "Already active"
 						}
 						picking = false
