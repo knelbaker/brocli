@@ -46,14 +46,16 @@ func TestBrowserGraphicsFlags(t *testing.T) {
 				if strings.Contains(flags, "--use-angle=vulkan\n") != vulkan {
 					t.Errorf("unexpected Vulkan ANGLE selection for %q: %s", backend, flags)
 				}
-				gles := !headed && (effectiveBackend == "" || effectiveBackend == "gles")
+				// A visible window gets the headless flags only for an explicit backend.
+				webgpu := !headed || effectiveBackend != ""
+				gles := webgpu && (effectiveBackend == "" || effectiveBackend == "gles")
 				for flag, want := range map[string]bool{
 					"--use-webgpu-adapter=opengles":                                                     gles,
 					"--force-webgpu-compat":                                                             gles,
-					"--enable-features=NetworkService,NetworkServiceInProcess,Vulkan":                   !headed && vulkan && backend != "interop" && !gles,
-					"--enable-features=NetworkService,NetworkServiceInProcess,ForceEnableWebGpuInterop": !headed && backend == "interop",
-					"--disable-vulkan-surface":                                                          !headed && vulkan && backend != "interop" && !gles && backend != "surface",
-					"--use-vulkan=native":                                                               !headed && backend == "native",
+					"--enable-features=NetworkService,NetworkServiceInProcess,Vulkan":                   webgpu && vulkan && backend != "interop" && !gles,
+					"--enable-features=NetworkService,NetworkServiceInProcess,ForceEnableWebGpuInterop": webgpu && backend == "interop",
+					"--disable-vulkan-surface":                                                          webgpu && vulkan && backend != "interop" && !gles && backend != "surface",
+					"--use-vulkan=native":                                                               webgpu && backend == "native",
 				} {
 					if strings.Contains(flags, flag+"\n") != want {
 						t.Errorf("unexpected %s for headed=%v backend=%q: %s", flag, headed, backend, flags)

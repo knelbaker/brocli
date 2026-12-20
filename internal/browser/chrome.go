@@ -69,7 +69,7 @@ func GraphicsOptions(opts []chromedp.ExecAllocatorOption, headed bool, backend s
 		)
 	default:
 		opts = append(opts, chromedp.Flag("use-angle", "vulkan"))
-		if !headed {
+		if !headed || backend != "" {
 			if backend == "gles" {
 				// Request WebGPU compatibility mode through ANGLE's GLES API.
 				return append(opts, chromedp.Flag("use-webgpu-adapter", "opengles"),

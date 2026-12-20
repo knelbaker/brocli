@@ -355,7 +355,9 @@ This checks device creation even though normal headed sessions skip the
 probe. Failed tests print selected Chromium GPU messages. The diagnostic
 also reports inaccessible Linux render nodes.
 
-Both modes use Vulkan for ANGLE by default. Set `BROCLI_VULKAN_ANGLE=1`
+Both modes use Vulkan for ANGLE by default. An explicit `BROCLI_VULKAN_ANGLE`
+also applies to visible windows; unset, they get only Vulkan ANGLE.
+Set `BROCLI_VULKAN_ANGLE=1`
 to restore the previous headless Vulkan configuration without a display surface.
 Set `BROCLI_VULKAN_ANGLE=0` for Chromium's automatic backend selection.
 With `BROCLI_VULKAN_ANGLE` unset, headless sessions prefer hardware, including
