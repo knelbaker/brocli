@@ -12,7 +12,7 @@ import (
 
 func main() {
 	var r helpers.Resolver
-	user := flag.Bool("user", false, "resolve a player's current server")
+	user := flag.Bool("user", false, "follow a player into their server")
 	flag.StringVar(&r.TokenFile, "token", "", "session file (default ~/.config/brocli/account.token)")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: resolve [--token FILE] PLACE_ID [VIP_LINK]\n       resolve [--token FILE] --user USER_ID")

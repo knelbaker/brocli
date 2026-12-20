@@ -58,6 +58,9 @@ func (logs sessionLog) printDetails(ctx context.Context, token, placeID string) 
 			logs.out.Printf("Username: %q\n", name)
 		}
 	}
+	if placeID == "" {
+		return
+	}
 	var places []struct{ Name string }
 	err := lookup(ctx, "https://games.roblox.com/v1/games/multiget-place-details?placeIds="+placeID, token, &places)
 	if err != nil {

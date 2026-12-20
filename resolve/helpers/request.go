@@ -25,6 +25,14 @@ func NewWithToken(token string) *Resolver {
 }
 
 func (r *Resolver) post(ctx context.Context, endpoint string, payload any) (map[string]any, error) {
+	return r.request(ctx, http.MethodPost, endpoint, payload)
+}
+
+func (r *Resolver) get(ctx context.Context, endpoint string) (map[string]any, error) {
+	return r.request(ctx, http.MethodGet, endpoint, nil)
+}
+
+func (r *Resolver) request(ctx context.Context, method, endpoint string, payload any) (map[string]any, error) {
 	token := r.token
 	if token == "" {
 		path := r.TokenFile
@@ -41,15 +49,22 @@ func (r *Resolver) post(ctx context.Context, endpoint string, payload any) (map[
 			return nil, fmt.Errorf("%w (use --token FILE before the ID)", err)
 		}
 	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
+	var body []byte
+	if payload != nil {
+		var err error
+		if body, err = json.Marshal(payload); err != nil {
+			return nil, err
+		}
 	}
 	var csrf string
 	client := http.Client{Transport: r.transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 	for attempt := 0; attempt < 2; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		var reader io.Reader
+		if body != nil {
+			reader = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
 		if err != nil {
 			return nil, err
 		}
@@ -58,8 +73,10 @@ func (r *Resolver) post(ctx context.Context, endpoint string, payload any) (map[
 		req.Header.Set("User-Agent", "brocli/resolver")
 		req.Header.Set("Referer", "https://www.roblox.com/")
 
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", "https://www.roblox.com")
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", "https://www.roblox.com")
+		}
 		if csrf != "" {
 			req.Header.Set("X-CSRF-Token", csrf)
 		}

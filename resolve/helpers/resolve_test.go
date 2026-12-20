@@ -21,7 +21,14 @@ func mockResolver(t *testing.T, endpoint, body string) *Resolver {
 		t.Fatal(err)
 	}
 	return &Resolver{TokenFile: path, transport: mockTransport(func(req *http.Request) (*http.Response, error) {
-		if req.Method != "POST" || req.URL.String() != endpoint {
+		want := "POST"
+		if strings.Contains(endpoint, "/users/authenticated") {
+			want = "GET"
+		}
+		if req.Method != want {
+			t.Fatalf("unexpected method %s", req.Method)
+		}
+		if req.URL.String() != endpoint {
 			t.Fatalf("unexpected request %v", req.URL)
 		}
 		if cookie, err := req.Cookie(".ROBLOSECURITY"); err != nil || cookie.Value != "test" {
@@ -31,19 +38,26 @@ func mockResolver(t *testing.T, endpoint, body string) *Resolver {
 	})}
 }
 
+func TestWebPlayJoinID(t *testing.T) {
+	// Matches play.roblox.com: "3f" + sha256("wasm-hash-v1:" + userId)[:16].
+	// Expected value from: printf 'wasm-hash-v1:1' | shasum -a 256 | cut -c1-16
+	if got, want := WebPlayJoinID(1), "3ff0c2dd58d9baee7c"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestUser(t *testing.T) {
-	for _, tc := range []struct{ name, presence, want string }{
-		{"visible", `{"userId":42,"userPresenceType":2,"placeId":123,"gameId":"job"}`, "https://play.roblox.com/games/start?placeId=123&gameInstanceId=job"},
-		{"hidden", `{"userId":42,"userPresenceType":2,"placeId":123,"gameId":null}`, ""},
-		{"offline stale location", `{"userId":42,"userPresenceType":0,"placeId":123,"gameId":"job"}`, ""},
-		{"other player", `{"userId":43,"userPresenceType":2,"placeId":123,"gameId":"job"}`, ""},
+	for _, tc := range []struct{ name, target, me, want string }{
+		{"follow", "8601619564", `{"id":42,"name":"viewer"}`, "https://play.roblox.com/games/start?userId=8601619564&wasmJoinId=" + WebPlayJoinID(42)},
+		{"missing viewer", "8601619564", `{"name":"viewer"}`, ""},
+		{"invalid target", "0", `{"id":42}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mock := mockResolver(t, "https://presence.roblox.com/v1/presence/users", `{"userPresences":[`+tc.presence+`]}`)
+			mock := mockResolver(t, "https://users.roblox.com/v1/users/authenticated", tc.me)
 			r := NewWithToken("test")
 			r.TokenFile = "missing"
 			r.transport = mock.transport
-			got, err := r.User(context.Background(), "42")
+			got, err := r.User(context.Background(), tc.target)
 			if got != tc.want || (err != nil) != (tc.want == "") {
 				t.Fatalf("got %q, %v", got, err)
 			}

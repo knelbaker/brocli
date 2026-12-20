@@ -33,9 +33,15 @@ The launcher uses each browser account for its own player or share-link lookup. 
 go run ./resolve --user 123456
 ```
 
-Replace `123456` with the player's numeric User ID. The resolver checks the presence visible to the lookup account. If Roblox reports that the player is in a game and shares both a Place ID and a running server ID, the resolver puts them in the URL as `placeId` and `gameInstanceId`.
+Replace `123456` with the player's numeric User ID. The resolver produces a follow URL like the one below. It does not copy the player's current server, so Roblox chooses the server through its normal follow routing.
 
-Friendship is not checked separately. If the player's location is hidden or they are offline, the command returns an error. If they change servers, resolve again.
+```text
+https://play.roblox.com/games/start?userId=123456&wasmJoinId=3f…
+```
+
+- WasmPlayer.js passes `userId` to the join service, and Roblox applies the player's join privacy settings at that point. If Roblox refuses the follow, the in-game error appears after the engine starts. brocli doesn't check presence or friendship first. This path is gated by the `FFlagWebClientDeepLinkLaunchParams` flag, which was on in production as of 2026-12-19.
+- The play.roblox.com page shell needs a `wasmJoinId` for the **signed-in** account. Without one, it redirects to a www.roblox.com URL that returns 404. The value is `3f` followed by the first 16 hex digits of `SHA-256("wasm-hash-v1:<signed-in user ID>")`. The resolver reads that user ID from `users.roblox.com/v1/users/authenticated`. As a result, a resolved link only works in a browser signed in to the same account the resolver used.
+- The URL has no `placeId`, so brocli skips the per-place playtest access override and the place-name lookup.
 
 ### Join a VIP server
 
@@ -56,7 +62,7 @@ The browser account still needs access to the private server. Offline conversion
 
 ### Target a specific running server
 
-If you already know the Place ID and Job ID, the player resolver's URL format is shown below. Replace both placeholders and open the link manually.
+If you already know the Place ID and Job ID, use the URL format below. Replace both placeholders and open the link manually.
 
 ```text
 https://play.roblox.com/games/start?placeId=PLACE_ID&gameInstanceId=JOB_ID
@@ -68,5 +74,5 @@ Neither command currently has a Job ID flag. This URL requests a specific instan
 
 - [Launcher](cmd/brocli/main.go) resolves each account's destination and starts the browser sessions.
 - [Resolver CLI](resolve/util.go) selects a game, VIP invite, or player lookup.
-- [Player lookup](resolve/helpers/user.go) reads presence and formats the instance URL.
+- [Player follow](resolve/helpers/user.go) builds the `userId` follow URL and its `wasmJoinId`.
 - [VIP lookup](resolve/helpers/private.go) parses invites and checks the destination.

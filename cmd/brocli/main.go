@@ -159,7 +159,7 @@ func parseArgs(args []string) (launchConfig, error) {
 	noTUI := flags.Bool("no-tui", false, "use plain log output")
 	stats := flags.Bool("stats", false, "report session and host resource usage")
 	fullSpeed := flags.Bool("full-speed", false, "use the normal viewport and animation rate")
-	byUser := flags.Bool("user", false, "resolve a player's current server")
+	byUser := flags.Bool("user", false, "follow a player into their server")
 	vipServerURL := flags.String("vip-server-url", "", "VIP server invite URL")
 	if err := flags.Parse(args); err != nil {
 		return launchConfig{}, errors.New(usage)
@@ -257,7 +257,11 @@ func run(parent context.Context, args []string) error {
 			return errors.New("resolver returned an invalid Web Play URL")
 		}
 		placeID := destination.Query().Get("placeId")
-		logs.row.setPlace(placeID, "")
+		if placeID == "" && cfg.byUser {
+			logs.row.setPlace("", "Following user "+cfg.id)
+		} else {
+			logs.row.setPlace(placeID, "")
+		}
 		return logs.withGPUFallback(ctx, cfg.headed, backend, func(mode string) error {
 			logs.row.status("Starting", nil)
 			opts := graphicsOptions(base, cfg.headed, mode)
@@ -293,8 +297,12 @@ func (logs sessionLog) runBrowser(parent, ctx context.Context, token, placeID, u
 	if err := setSession(ctx, token); err != nil {
 		return err
 	}
-	if err := logs.enablePlaytestOverride(ctx, placeID); err != nil {
-		return err
+	// Follow-user URLs carry no placeId; they pass the page's join check
+	// with wasmJoinId instead of the per-place playtest override.
+	if placeID != "" {
+		if err := logs.enablePlaytestOverride(ctx, placeID); err != nil {
+			return err
+		}
 	}
 	if headed {
 		logs.checkBrowserAccount(ctx)
