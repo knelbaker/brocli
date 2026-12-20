@@ -117,40 +117,76 @@ when it has accounts.
 
 ### Actions
 
-An action is a timed sequence of key presses and clicks, stored as a
-`.action` file in `~/.config/brocli/actions/` (or the directory given with
-`--actions DIR`). The file name, without `.action`, is the action's name.
-Each line is one step. Blank lines and lines starting with `#` are ignored,
-and ` #` starts a comment on any step except `type`.
+An action is a JavaScript file in `~/.config/brocli/actions/` (or the
+directory given with `--actions DIR`). The file name, without `.js`, is the
+action's name. brocli runs it inside the account's Web Play tab, so it has
+the DOM, the game `<canvas>`, `requestAnimationFrame`, `setTimeout`,
+`dispatchEvent` and the rest of browser JavaScript. The file is the body of
+an async function, so `await` works at the top level, and the variable
+`canvas` holds the game's `<canvas>` element (or `null` if the page has
+none) when the script starts.
 
-```text
-# farm.action
-press space e          # tap each key in turn
-hold w 2s              # hold a key for a duration
-down shift             # press and keep held...
-click                  # left-click the centre of the window
-click 0.25 0.8 right   # click at a fraction of the window's width and height
-click 150px 150px      # click at a position in pixels from the top left
-up shift               # ...then release
-wait 500ms
-# type sends the rest of the line, including any #
-type hello world
+`canvas` is the same DOM node the game draws on, so DOM-level work is shared
+with the page: its size and style, `getBoundingClientRect()`, events you
+dispatch on it, and elements you add around it, such as an overlay. JavaScript
+properties you set on it are not: each world has its own view of a node, so
+the game won't see `canvas.myFlag`. To read its pixels, use `screenshot()`.
+
+These helpers are predefined. They dispatch ordinary DOM events (`isTrusted`
+is `false`) to the focused element, or the game canvas when nothing is
+focused; you can also dispatch your own.
+
+| Helper | Does |
+| --- | --- |
+| `await wait(ms)` | Pause. |
+| `press(key, ...)` | Tap each key in turn. |
+| `down(key)`, `up(key)` | Press or release a key. Keys still held when the script ends are released. |
+| `await hold(key, ms)` | `down`, `wait`, `up`. |
+| `click()` | Left-click the centre of the window. |
+| `click(x, y, button)` | Click at CSS pixels from the top left. `button` is `"left"` (default), `"middle"` or `"right"`. |
+| `type(text)` | Send key events for each character. |
+| `size()` | `{width, height}` of the window in CSS pixels. |
+| `await screenshot()` | Copy the game canvas once: `{width, height, canvas, pixel(x, y)}`. `pixel` returns `{r, g, b, a}`; `canvas` is the copy as an `OffscreenCanvas`. |
+| `await pixel(x, y)` | `{r, g, b, a}` at one point, from a fresh copy. |
+| `log(value, ...)` | Show a line next to the action in the dashboard. |
+
+```js
+// farm.js: walk until the pixel at (40, 20) turns green, then jump.
+click();                          // focus the game
+for (let round = 1; ; round++) {
+  await hold("w", 800);
+  const { r, g } = await pixel(40, 20);
+  log("round", round, "rgb", r, g);
+  if (g > 200 && r < 80) break;
+  await wait(250);
+}
+press("space");
 ```
 
 Keys are letters, digits, punctuation, `space`, `enter`, `tab`, `escape`,
 `backspace`, `shift`, `ctrl`, `alt`, `up`, `down`, `left`, `right` and
-`f1`–`f12`. Durations use Go syntax (`500ms`, `2s`, `1m`) and are at most 10
-minutes per step, with up to 1000 steps per action. Pixel clicks outside the
-window fail the action; the default low-power window is 320×180, so fractions
-are safer if you switch between it and `--headed` or `--full-speed`.
+`f1`–`f12`, or an object such as `{key: "q", code: "KeyQ", keyCode: 81}`.
+Events carry `key`, `code`, `keyCode` and the held Shift/Ctrl/Alt state.
+Clicks send `pointermove`, `pointerdown`, `mousedown`, `pointerup`,
+`mouseup` and `click` (or `contextmenu`) to the element under the point.
 
-Input is sent through DevTools as trusted events, like the anti-AFK click,
-and only to a page on `play.roblox.com`. An account runs one action at a
-time; its status shows `▶ name` until the action finishes. Stopping the
-account or pressing `c` cancels it, and any keys or mouse buttons it was
-holding are released. The menu reloads the directory each time it opens,
-so edited files take effect without restarting. Files that fail to parse
-are skipped and counted at the bottom of the menu.
+Read the canvas through `screenshot()` or `pixel()`: Roblox draws with
+WebGPU, and a WebGPU canvas reads back blank outside an animation frame.
+Coordinates are the window's CSS pixels, the same as `click`. The default
+low-power window is 320×180; `--headed` and `--full-speed` windows are
+larger, so use `size()` if you switch between them.
+
+Each run gets its own isolated world, the mechanism browser extensions use:
+the script shares the page's DOM but not its JavaScript globals, so the
+game cannot see the helpers or the script's variables. Scripts only run on
+`play.roblox.com`. An account runs one action at a time; its status shows
+`▶ name` and the detail line shows the latest `log`. Errors, including
+syntax errors, end the script and show the message with its file and line.
+Pressing `c` or stopping the account cancels the script: pending `wait` and
+`hold` calls reject and held keys are released. A loop that never awaits
+blocks the page itself and can't be cancelled, so put an `await wait(...)`
+in long loops. Reloading or leaving the page stops the script. The menu
+reloads the directory each time it opens.
 
 Launching overlapping groups skips active tokens and restarts stopped
 ones. Each account has its own row. The dashboard stays open when the

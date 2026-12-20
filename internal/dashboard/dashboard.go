@@ -24,7 +24,7 @@ type Dashboard struct {
 	sessions sync.WaitGroup
 	names    *usernameCache
 
-	// ActionsDir holds the .action files the action menu offers.
+	// ActionsDir holds the .js action scripts the action menu offers.
 	ActionsDir    string
 	actionResults chan actionResult
 }
@@ -45,7 +45,7 @@ type accountState struct {
 	name, state, failure        string
 	usernameProblem             string
 	placeID, placeName, adapter string
-	action                      string // running action's name
+	action, actionLog           string // running action's name and its last log line
 	ctx                         context.Context
 }
 

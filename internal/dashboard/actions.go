@@ -9,10 +9,10 @@ import (
 	"roblox-cli/internal/browser"
 )
 
-// actionMenu lists the .action files in the dashboard's actions directory.
+// actionMenu lists the action scripts in the dashboard's actions directory.
 type actionMenu struct {
 	dir      string
-	list     []actions.Action
+	list     []actions.Script
 	problems []error
 	selected int
 }
@@ -24,7 +24,7 @@ func (d *Dashboard) openActions() *actionMenu {
 
 // key handles one key in the menu. It returns the chosen action and whether
 // to run it on every running account, or done when the menu should close.
-func (m *actionMenu) key(key byte, lone bool) (choice *actions.Action, all, done bool) {
+func (m *actionMenu) key(key byte, lone bool) (choice *actions.Script, all, done bool) {
 	switch {
 	case key == 27 && lone:
 		return nil, false, true
@@ -47,7 +47,7 @@ type actionResult struct {
 
 // runAction starts a on account i's page. It refuses accounts that aren't
 // running or are already performing an action.
-func (d *Dashboard) runAction(i int, a actions.Action) bool {
+func (d *Dashboard) runAction(i int, a actions.Script) bool {
 	d.mu.RLock()
 	row := d.rows[i]
 	d.mu.RUnlock()
@@ -59,14 +59,18 @@ func (d *Dashboard) runAction(i int, a actions.Action) bool {
 	}
 	ctx, cancel := context.WithCancel(page)
 	row.actionCancel = cancel
-	row.data.action = a.Name
+	row.data.action, row.data.actionLog = a.Name, ""
 	line := row.data.line
 	row.mu.Unlock()
 	go func() {
-		err := browser.Perform(ctx, a)
+		err := browser.Perform(ctx, a, func(line string) {
+			row.mu.Lock()
+			row.data.actionLog = line
+			row.mu.Unlock()
+		})
 		cancel()
 		row.mu.Lock()
-		row.actionCancel, row.data.action = nil, ""
+		row.actionCancel, row.data.action, row.data.actionLog = nil, "", ""
 		row.mu.Unlock()
 		select { // never block once the dashboard has stopped reading
 		case d.actionResults <- actionResult{line, a.Name, err}:
@@ -77,7 +81,7 @@ func (d *Dashboard) runAction(i int, a actions.Action) bool {
 }
 
 // runActionAll starts a on every running account that is idle.
-func (d *Dashboard) runActionAll(a actions.Action) int {
+func (d *Dashboard) runActionAll(a actions.Script) int {
 	d.mu.RLock()
 	n := len(d.rows)
 	d.mu.RUnlock()
@@ -129,7 +133,7 @@ func (m *actionMenu) view(target accountState, running, width, height int) strin
 	s.end(base)
 	s.put(lilac, panel, " Selected: "+accountLabel(target, 30)+"  ·  "+target.state)
 	s.end(panel)
-	s.put(muted, base, "   ACTION                 STEPS")
+	s.put(muted, base, "   ACTION")
 	s.end(base)
 	count := height - 7
 	first := max(0, min(m.selected-count/2, len(m.list)-count))
@@ -139,7 +143,7 @@ func (m *actionMenu) view(target accountState, running, width, height int) strin
 			bg = highlight
 		}
 		a := m.list[i]
-		s.put(mint, bg, fmt.Sprintf("   %-22s %5d", shortLabel(a.Name, 22), len(a.Steps)))
+		s.put(mint, bg, "   "+shortLabel(a.Name, s.width-4))
 		s.end(bg)
 	}
 	for s.lines < height-4 {
@@ -149,7 +153,7 @@ func (m *actionMenu) view(target accountState, running, width, height int) strin
 	case len(m.problems) > 0:
 		s.put(gold, panel, fmt.Sprintf(" %d file(s) skipped: %v", len(m.problems), m.problems[0]))
 	case len(m.list) == 0:
-		s.put(gold, panel, " No .action files in "+m.dir)
+		s.put(gold, panel, " No .js action scripts in "+m.dir)
 	default:
 		s.put(muted, panel, fmt.Sprintf(" %d account(s) running", running))
 	}

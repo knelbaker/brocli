@@ -22,14 +22,13 @@ import (
 
 func TestActionMenu(t *testing.T) {
 	dir := t.TempDir()
-	saveFixture(t, dir, "jump.action", "press space")
-	saveFixture(t, dir, "walk.action", "hold w 2s")
-	saveFixture(t, dir, "broken.action", "fly")
+	saveFixture(t, dir, "jump.js", `press("space")`)
+	saveFixture(t, dir, "walk.js", `hold("w", 2000)`)
 	d := New([]accounts.Account{{Line: 1}})
 	d.ActionsDir = dir
 	m := d.openActions()
 	frame := m.view(d.snapshot()[0], 0, 80, 16)
-	for _, want := range []string{"Run action", "jump", "walk", "1 file(s) skipped", "* run on all running"} {
+	for _, want := range []string{"Run action", "jump", "walk", "account(s) running", "* run on all running"} {
 		if !strings.Contains(frame, want) {
 			t.Fatalf("missing %q in %s", want, frame)
 		}
@@ -47,14 +46,14 @@ func TestActionMenu(t *testing.T) {
 		t.Fatal("lone Esc should close the menu")
 	}
 	empty := (&Dashboard{ActionsDir: filepath.Join(dir, "none")}).openActions()
-	if !strings.Contains(empty.view(accountState{}, 0, 80, 16), "No .action files") {
+	if !strings.Contains(empty.view(accountState{}, 0, 80, 16), "No .js action scripts") {
 		t.Fatal("empty directory not explained")
 	}
 }
 
 func TestRunActionRefusesIdleAccounts(t *testing.T) {
 	d := New([]accounts.Account{{Line: 1}, {Line: 2}})
-	a := actions.Action{Name: "jump", Steps: []actions.Step{{Kind: actions.Press, Key: "space"}}}
+	a := actions.Script{Name: "jump", Source: `press("space")`}
 	if d.runAction(0, a) || d.runActionAll(a) != 0 {
 		t.Fatal("ran an action on a queued account without a page")
 	}
@@ -67,9 +66,9 @@ func TestRunActionRefusesIdleAccounts(t *testing.T) {
 func TestActionStatus(t *testing.T) {
 	d := New([]accounts.Account{{Line: 1}})
 	d.rows[0].Status("Running", nil)
-	d.rows[0].data.action = "farm-loop"
+	d.rows[0].data.action, d.rows[0].data.actionLog = "farm-loop", "round 3"
 	frame := regexp.MustCompile("\033\\[[0-9;]*[A-Za-z]").ReplaceAllString(renderDashboard(d.snapshot(), measurements{}, 0, 80, 24, ""), "")
-	for _, want := range []string{"▶ farm-loop", "Running action farm-loop", "c cancel", "e action"} {
+	for _, want := range []string{"▶ farm-loop", "round 3", "c cancel", "e action"} {
 		if !strings.Contains(frame, want) {
 			t.Fatalf("missing %q in %s", want, frame)
 		}
@@ -110,7 +109,7 @@ func TestRunActionOnPage(t *testing.T) {
 	}
 	d := New([]accounts.Account{{Line: 7}})
 	d.rows[0].Status("Running", page)
-	a := actions.Action{Name: "jump", Steps: []actions.Step{{Kind: actions.Press, Key: "space"}}}
+	a := actions.Script{Name: "jump", Source: `press("space")`}
 	if !d.runAction(0, a) {
 		t.Fatal("action refused on a running account")
 	}

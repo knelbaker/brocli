@@ -297,7 +297,11 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 	if notice != "" {
 		s.put(gold, panel, " "+notice)
 	} else if r.action != "" {
-		s.put(cyan, panel, " Running action "+shortLabel(r.action, 30)+"  ·  c cancel")
+		s.put(cyan, panel, " ▶ "+shortLabel(r.action, 20))
+		if r.actionLog != "" {
+			s.put(bright, panel, "  "+shortLabel(r.actionLog, max(1, s.width-s.col-14)))
+		}
+		s.put(muted, panel, "  ·  c cancel")
 	} else if r.failure != "" {
 		s.put(coral, panel, " "+r.failure)
 	} else if r.usernameProblem != "" {

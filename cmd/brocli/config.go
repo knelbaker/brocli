@@ -32,7 +32,7 @@ func parseArgs(args []string) (launchConfig, error) {
 	fullSpeed := flags.Bool("full-speed", false, "use the normal viewport and animation rate")
 	byUser := flags.Bool("user", false, "follow a player into their server")
 	printURL := flags.Bool("print-url", false, "print each account's Web Play URL and exit")
-	actionsDir := flags.String("actions", actions.DefaultDir(), "directory of .action files for the dashboard")
+	actionsDir := flags.String("actions", actions.DefaultDir(), "directory of .js action scripts for the dashboard")
 	vipServerURL := flags.String("vip-server-url", "", "VIP server invite URL")
 	if err := flags.Parse(args); err != nil {
 		return launchConfig{}, errors.New(usage)

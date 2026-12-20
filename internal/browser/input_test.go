@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,19 +19,20 @@ import (
 )
 
 // Run with BROCLI_TEST_CHROME set to the browser executable. A local page
-// records the trusted key and mouse events an action produces.
+// records the events a script dispatches and paints its canvas red on the
+// left and white on the right.
 func TestPerform(t *testing.T) {
 	path := os.Getenv("BROCLI_TEST_CHROME")
 	if path == "" {
 		t.Skip("set BROCLI_TEST_CHROME to run browser integration test")
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<body style="margin:0"><canvas width="320" height="180"></canvas><script>
-window.log=[];
-const rec=e=>{if(e.isTrusted)log.push(e.type+":"+(e.code||e.button))};
-addEventListener("keydown",e=>{if(!e.repeat)rec(e)});addEventListener("keyup",rec);
-addEventListener("mousedown",e=>{if(e.isTrusted)log.push("mousedown:"+e.button+"@"+e.clientX+","+e.clientY)});
-addEventListener("mouseup",rec);addEventListener("contextmenu",e=>e.preventDefault());
+		fmt.Fprint(w, `<body style="margin:0;overflow:hidden"><canvas width="640" height="360" style="width:100vw;height:100vh;display:block"></canvas><script>
+const c = document.querySelector("canvas"), g = c.getContext("2d");
+g.fillStyle = "#fff"; g.fillRect(0, 0, 640, 360); g.fillStyle = "#f00"; g.fillRect(0, 0, 320, 360);
+window.events = [];
+for (const t of ["keydown", "keyup"]) addEventListener(t, e => events.push(t + ":" + e.code + (e.shiftKey ? "+shift" : "") + ":" + e.keyCode));
+for (const t of ["mousedown", "mouseup", "click", "contextmenu"]) addEventListener(t, e => { if (t === "contextmenu") e.preventDefault(); events.push(t + ":" + e.button + "@" + e.clientX + "," + e.clientY) });
 </script>`)
 	}))
 	defer server.Close()
@@ -50,44 +53,130 @@ addEventListener("mouseup",rec);addEventListener("contextmenu",e=>e.preventDefau
 	}
 	read := func() string {
 		t.Helper()
-		v, err := chromedp.Run(ctx, chromedp.Evaluate[string](`log.splice(0).join(" ")`))
+		v, err := chromedp.Run(ctx, chromedp.Evaluate[string](`events.splice(0).join(" ")`))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return v
 	}
-	parse := func(src string) actions.Action {
-		t.Helper()
-		a, err := actions.Parse("test", strings.NewReader(src))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return a
+	var mu sync.Mutex
+	var logs []string
+	logf := func(s string) { mu.Lock(); logs = append(logs, s); mu.Unlock() }
+	run := func(src string) error {
+		return perform(ctx, actions.Script{Name: "test", Source: src}, logf, server.URL)
 	}
 
-	if err := Perform(ctx, parse("press space")); !errors.Is(err, ErrNotWebPlay) {
+	if err := Perform(ctx, actions.Script{Name: "test", Source: `press("space")`}, logf); !errors.Is(err, ErrNotWebPlay) {
 		t.Fatalf("ran outside Web Play: %v", err)
 	}
-	a := parse("press space\nhold w 50ms\nclick 0.25 0.5\nclick right\nclick 150px 150px\ntype hi")
-	if err := perform(ctx, a, server.URL); err != nil {
+	if err := run(`
+press("space");
+await hold("w", 50);
+const {width, height} = size();
+click(width / 4, height / 2);
+click();
+click(150, 150, "right");
+down("shift"); press("a"); up("shift");
+type("hi");
+const shot = await screenshot(), red = shot.pixel(10, 10), white = await pixel(300, 10);
+log(width, height, red.r, red.g, white.g, { ok: true });
+log(canvas instanceof HTMLCanvasElement, canvas.width, canvas === document.querySelector("canvas"));
+`); err != nil {
 		t.Fatal(err)
 	}
-	want := "keydown:Space keyup:Space keydown:KeyW keyup:KeyW mousedown:0@80,90 mouseup:0 mousedown:2@160,90 mouseup:2 mousedown:0@150,150 mouseup:0 keydown:KeyH keyup:KeyH keydown:KeyI keyup:KeyI"
+	want := "keydown:Space:32 keyup:Space:32 keydown:KeyW:87 keyup:KeyW:87 " +
+		"mousedown:0@80,90 mouseup:0@80,90 click:0@80,90 mousedown:0@160,90 mouseup:0@160,90 click:0@160,90 " +
+		"mousedown:2@150,150 mouseup:2@150,150 contextmenu:2@150,150 " +
+		"keydown:ShiftLeft+shift:16 keydown:KeyA+shift:65 keyup:KeyA+shift:65 keyup:ShiftLeft:16 " +
+		"keydown:KeyH:72 keyup:KeyH:72 keydown:KeyI:73 keyup:KeyI:73"
 	if got := read(); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
+	mu.Lock()
+	if got := strings.Join(logs, "|"); got != `320 180 255 0 255 {"ok":true}|true 640 true` {
+		t.Fatalf("logs %q", got)
+	}
+	mu.Unlock()
 
-	if err := perform(ctx, parse("click 400px 10px"), server.URL); err == nil || !strings.Contains(err.Error(), "outside the 320x180 window") {
-		t.Fatalf("expected an out-of-window error, got %v", err)
+	// The page's own JavaScript can't see the helpers or the script.
+	if v, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`typeof press + typeof __brocli + typeof width + typeof canvas`)); v != "undefinedundefinedundefinedundefined" {
+		t.Fatalf("script leaked into the page: %s", v)
 	}
 
-	// Cancelling during a hold still releases the key.
+	for src, want := range map[string]string{
+		"\n\nthrow new Error('boom')": "Error: boom at test.js:3",
+		"press('nope')":               "unknown key",
+		"click(9999, 0)":              "outside the 320x180 window",
+		"for (":                       "SyntaxError",
+	} {
+		if err := run(src); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", src, err, want)
+		}
+	}
+
+	// Cancelling during a hold rejects the wait and releases every held key.
 	hold, stop := context.WithCancel(ctx)
-	go func() { time.Sleep(200 * time.Millisecond); stop() }()
-	if err := perform(hold, parse("down shift\nhold a 5s"), server.URL); !errors.Is(err, context.Canceled) {
+	time.AfterFunc(200*time.Millisecond, stop)
+	if err := perform(hold, actions.Script{Name: "hold", Source: `down("shift"); await hold("a", 5000); log("not reached")`}, logf, server.URL); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation, got %v", err)
 	}
-	if got := read(); got != "keydown:ShiftLeft keydown:KeyA keyup:KeyA keyup:ShiftLeft" && got != "keydown:ShiftLeft keydown:KeyA keyup:ShiftLeft keyup:KeyA" {
+	got := read()
+	if !strings.HasPrefix(got, "keydown:ShiftLeft+shift:16 keydown:KeyA+shift:65 ") || !strings.Contains(got, "keyup:KeyA") || !strings.Contains(got, "keyup:ShiftLeft") {
 		t.Fatalf("held keys not released: %s", got)
+	}
+}
+
+// Roblox renders with WebGPU, whose canvas is blank outside an animation
+// frame. screenshot() must still read the drawn colour.
+func TestScreenshotWebGPU(t *testing.T) {
+	path := os.Getenv("BROCLI_TEST_CHROME")
+	if path == "" {
+		t.Skip("set BROCLI_TEST_CHROME to run browser integration test")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<body style="margin:0"><canvas width="320" height="180"></canvas><script>
+(async () => {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) { window.state = "no adapter"; return; }
+  const device = await adapter.requestDevice(), c = document.querySelector("canvas"), ctx = c.getContext("webgpu");
+  ctx.configure({ device, format: navigator.gpu.getPreferredCanvasFormat() });
+  (function frame() {
+    const e = device.createCommandEncoder();
+    e.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 1, b: 0, a: 1 }, loadOp: "clear", storeOp: "store" }] }).end();
+    device.queue.submit([e.finish()]);
+    requestAnimationFrame(frame);
+  })();
+  window.state = "drawing";
+})();
+</script>`)
+	}))
+	defer server.Close()
+	parent, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	backend := defaultHeadlessBackend
+	if runtime.GOOS == "darwin" {
+		backend = "0"
+	}
+	opts := append(GraphicsOptions(BaseOptions(false), false, backend), chromedp.ExecPath(path))
+	var pool Pool
+	ctx, closeWindow, err := pool.Open(parent, parent, backend, opts, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeWindow()
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL)); err != nil {
+		t.Fatal(err)
+	}
+	state, err := chromedp.Run(ctx, chromedp.Evaluate[string](`new Promise(r => { const poll = () => window.state ? r(window.state) : setTimeout(poll, 50); poll(); })`, chromedp.EvalAwaitPromise))
+	if err != nil || state != "drawing" {
+		t.Skipf("WebGPU unavailable here: %q %v", state, err)
+	}
+	lines := make(chan string, 1)
+	src := `const p = await pixel(10, 10); log(p.r, p.g, p.b, p.a)`
+	if err := perform(ctx, actions.Script{Name: "gpu", Source: src}, func(s string) { lines <- s }, server.URL); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-lines; got != "0 255 0 255" {
+		t.Fatalf("WebGPU pixel %q, want green", got)
 	}
 }

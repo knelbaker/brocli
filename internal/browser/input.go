@@ -2,13 +2,19 @@ package browser
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"time"
 
-	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
-	"github.com/chromedp/chromedp/kb"
 
 	"roblox-cli/internal/actions"
 )
@@ -19,113 +25,135 @@ var ErrNotWebPlay = errors.New("page is not Roblox Web Play")
 
 const webPlayOrigin = "https://play.roblox.com"
 
-// Perform sends an action's key presses and clicks to the page in ctx as
-// trusted input, the same way as the keep-alive click. It returns when the
-// action finishes or ctx ends. Keys and mouse buttons it left pressed are
-// always released, even after cancellation.
-func Perform(ctx context.Context, a actions.Action) error {
-	return perform(ctx, a, webPlayOrigin)
+//go:embed prelude.js
+var prelude string
+
+var worlds atomic.Int64
+
+// Perform runs an action script in the page in ctx and returns when the
+// script settles or ctx ends. The script runs in its own isolated world: it
+// shares the page's DOM, so it can read the canvas and dispatch events, but
+// the page's JavaScript cannot see it. When ctx ends the script is cancelled:
+// pending waits reject and held keys are released.
+func Perform(ctx context.Context, s actions.Script, logf func(string)) error {
+	return perform(ctx, s, logf, webPlayOrigin)
 }
 
-func perform(ctx context.Context, a actions.Action, origin string) error {
-	page, err := chromedp.Run(ctx, chromedp.Evaluate[string](`location.origin`))
+func perform(ctx context.Context, s actions.Script, logf func(string), origin string) error {
+	at, err := chromedp.Run(ctx, chromedp.Evaluate[string](`location.origin`))
 	if err != nil {
 		return fmt.Errorf("cannot read page: %w", err)
 	}
-	if page != origin {
+	if at != origin {
 		return ErrNotWebPlay
 	}
-	in := inputState{held: map[rune]bool{}}
-	defer in.release(ctx)
-	for i, step := range a.Steps {
-		if err := in.do(ctx, step); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
+	n := worlds.Add(1)
+	name, binding := fmt.Sprintf("brocli-%d", n), fmt.Sprintf("__brocliLog%d", n)
+	// Calls after ctx ends must still reach the page to cancel the script.
+	detached := context.WithoutCancel(ctx)
+	if _, err := chromedp.Call(ctx, runtime.AddBinding, runtime.AddBindingParams{Name: binding, ExecutionContextName: name}); err != nil {
+		return errors.New("cannot set up script logging")
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(detached, 2*time.Second)
+		defer cancel()
+		chromedp.Call(cleanup, runtime.RemoveBinding, runtime.RemoveBindingParams{Name: binding})
+	}()
+	tree, err := chromedp.Call(ctx, page.GetFrameTree, cdp.Empty{})
+	if err != nil {
+		return errors.New("cannot read page frames")
+	}
+	world, err := chromedp.Call(ctx, page.CreateIsolatedWorld, page.CreateIsolatedWorldParams{FrameID: tree.FrameTree.Frame.ID, WorldName: name})
+	if err != nil {
+		return errors.New("cannot create script world")
+	}
+	id := world.ExecutionContextID
+
+	// Log lines arrive as events after the call that made them. The listener
+	// stops at a marker sent once the script ends, so no line is lost.
+	const flushed = "\x00brocli-flushed"
+	events, stopEvents := context.WithCancel(detached)
+	defer stopEvents()
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		for ev, err := range chromedp.Events(events, runtime.BindingCalled) {
+			if err != nil {
+				return
 			}
-			return fmt.Errorf("step %d: %w", i+1, err)
+			if ev.Name != binding || ev.ExecutionContextID != id {
+				continue
+			}
+			if ev.Payload == flushed {
+				return
+			}
+			logf(ev.Payload)
+		}
+	}()
+	flush := func() {
+		wait, cancel := context.WithTimeout(detached, 2*time.Second)
+		defer cancel()
+		if evaluate(wait, id, "globalThis["+strconv.Quote(binding)+"]("+strconv.Quote(flushed)+")", "flush") != nil {
+			return
+		}
+		select {
+		case <-drained:
+		case <-wait.Done():
 		}
 	}
-	return nil
+
+	if err := evaluate(ctx, id, strings.Replace(prelude, "__LOG__", strconv.Quote(binding), 1), "prelude"); err != nil {
+		return fmt.Errorf("cannot load action helpers: %w", err)
+	}
+	// Keep the script's first line on line 1 so error locations match the file.
+	src := "__brocli.run(async (canvas) => {" + s.Source + "\n})\n//# sourceURL=" + s.Name + actions.Ext
+	done := make(chan error, 1)
+	go func() { done <- evaluate(detached, id, src, s.Name) }()
+	select {
+	case err := <-done:
+		flush()
+		return err
+	case <-ctx.Done():
+	}
+	cancel, stop := context.WithTimeout(detached, 2*time.Second)
+	defer stop()
+	evaluate(cancel, id, "__brocli.cancel()", "cancel")
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		// A loop that never awaits blocks the page; it can't be cancelled.
+	}
+	return ctx.Err()
 }
 
-type inputState struct {
-	held    map[rune]bool
-	pressed input.MouseButton
-}
+var location = regexp.MustCompile(`[\w.-]+\.js:\d+(:\d+)?`)
 
-func (in *inputState) do(ctx context.Context, step actions.Step) error {
-	switch step.Kind {
-	case actions.Press:
-		return sendKeys(ctx, kb.Encode(actions.Keys[step.Key]))
-	case actions.Down:
-		r := actions.Keys[step.Key]
-		events := kb.Encode(r)
-		in.held[r] = true
-		return sendKeys(ctx, events[:len(events)-1])
-	case actions.Up:
-		r := actions.Keys[step.Key]
-		events := kb.Encode(r)
-		delete(in.held, r)
-		return sendKeys(ctx, events[len(events)-1:])
-	case actions.Wait:
-		select {
-		case <-time.After(step.Duration):
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	case actions.Click:
-		size, err := chromedp.Run(ctx, chromedp.Evaluate[[]float64](`[innerWidth, innerHeight]`))
-		if err != nil || len(size) != 2 {
-			return errors.New("cannot read window size")
-		}
-		x, y := step.X*size[0], step.Y*size[1]
-		if step.Pixels {
-			if step.X >= size[0] || step.Y >= size[1] {
-				return fmt.Errorf("click %gpx %gpx is outside the %gx%g window", step.X, step.Y, size[0], size[1])
-			}
-			x, y = step.X, step.Y
-		}
-		button := input.MouseButton(step.Button)
-		in.pressed = button
-		err = chromedp.Do(ctx, chromedp.MouseClickXY(x, y, chromedp.ButtonType(button)))
-		if err == nil {
-			in.pressed = ""
+// evaluate runs src in the world id and waits for any promise it returns.
+func evaluate(ctx context.Context, id runtime.ExecutionContextID, src, name string) error {
+	yes := true
+	res, err := chromedp.Call(ctx, runtime.Evaluate, runtime.EvaluateParams{
+		Expression: src, ContextID: id, AwaitPromise: &yes, ReturnByValue: &yes,
+	})
+	if err != nil {
+		if strings.Contains(err.Error(), "context") || strings.Contains(err.Error(), "Cannot find") {
+			return errors.New("page navigated or reloaded; script stopped")
 		}
 		return err
-	case actions.Type:
-		for _, r := range step.Text {
-			if err := sendKeys(ctx, kb.Encode(r)); err != nil {
-				return err
-			}
-		}
+	}
+	if res.ExceptionDetails == nil {
 		return nil
 	}
-	return errors.New("unknown step")
-}
-
-func sendKeys(ctx context.Context, events []*input.DispatchKeyEventParams) error {
-	for _, e := range events {
-		if _, err := chromedp.Call(ctx, input.DispatchKeyEvent, *e); err != nil {
-			return err
-		}
+	msg := res.ExceptionDetails.Text
+	if ex := res.ExceptionDetails.Exception; ex != nil && ex.Description != "" {
+		msg = ex.Description
 	}
-	return nil
-}
-
-// release lifts anything still pressed. It outlives ctx's cancellation so a
-// cancelled hold doesn't leave a key down, but gives up once the page is gone.
-func (in *inputState) release(ctx context.Context) {
-	if len(in.held) == 0 && in.pressed == "" {
-		return
+	first, stack, _ := strings.Cut(msg, "\n")
+	if strings.Contains(first, "brocli: cancelled") {
+		return context.Canceled
 	}
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
-	for r := range in.held {
-		events := kb.Encode(r)
-		sendKeys(cleanup, events[len(events)-1:])
+	first = strings.TrimPrefix(first, "Uncaught ")
+	if at := location.FindString(stack); at != "" && strings.HasPrefix(at, name) {
+		first += " at " + at
 	}
-	if in.pressed != "" {
-		chromedp.Do(cleanup, chromedp.MouseEvent(input.DispatchMouseEventTypeMouseReleased, 0, 0, chromedp.ButtonType(in.pressed)))
-	}
+	return errors.New(first)
 }
