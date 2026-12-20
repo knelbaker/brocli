@@ -1,6 +1,6 @@
 # Joining Roblox servers with brocli
 
-`./brocli` resolves a Place ID, a Place ID with a VIP invite, or a User ID and opens the resulting Web Play URL for each account. `go run ./resolve` prints the URL for manual use. Passing only the Place ID to the launcher selects the place without a specific server.
+`./brocli` resolves a Place ID, a Place ID with a VIP invite, or a User ID and opens the resulting Web Play URL for each account. `./brocli --print-url` prints the URL for manual use. Passing only the Place ID to the launcher selects the place without a specific server.
 
 Use a Place ID for the destination, a User ID for a player, and a Job ID for one running server. A universe ID, a numeric VIP server ID, and an invitation code serve different purposes.
 
@@ -14,23 +14,23 @@ Inside the Linux container, run the following for a place your account can use i
 
 Each nonblank line in the account file starts a separate browser. Open [noVNC](http://127.0.0.1:6080/) to see the windows. Without `--headed`, the browsers run in the background.
 
-To print a place URL without launching a browser, run this from the repository root.
+To print a place URL without launching a browser, add `--print-url`.
 
 ```sh
-go run ./resolve 73187757810357
+./brocli --print-url 73187757810357 /path/to/accounts.token
 ```
 
 ## Use a resolved link
 
-If you use the standalone resolver, open its complete output URL in a browser signed in to the intended Roblox account. In a headed brocli session, paste it into the address bar of that session's Chromium window.
+If you use `--print-url`, open the complete URL in a browser signed in to the intended Roblox account. In a headed brocli session, paste it into the address bar of that session's Chromium window.
 
-The launcher uses each browser account for its own player or share-link lookup. The standalone resolver reads one account's raw session value from `~/.config/brocli/account.token` by default. To select another single-account file, put `--token /path/to/account.token` before the target arguments. Keep session files and private invitation URLs out of logs and version control.
+The launcher and `--print-url` use each account for its own player or share-link lookup. Keep session files and private invitation URLs out of logs and version control.
 
 ### Join a friend or another visible player
 
 ```sh
 ./brocli --headed --user 123456 /path/to/accounts.token
-go run ./resolve --user 123456
+./brocli --print-url --user 123456 /path/to/accounts.token
 ```
 
 Replace `123456` with the player's numeric User ID. The resolver produces a follow URL like the one below. It does not copy the player's current server, so Roblox chooses the server through its normal follow routing.
@@ -49,13 +49,13 @@ Supply the destination Place ID and quote the complete invite so the shell prese
 
 ```sh
 ./brocli --headed --vip-server-url 'https://www.roblox.com/share?code=YOUR_CODE&type=Server' 15532962292 /path/to/accounts.token
-go run ./resolve 15532962292 'https://www.roblox.com/share?code=YOUR_CODE&type=Server'
+./brocli --print-url --vip-server-url 'https://www.roblox.com/share?code=YOUR_CODE&type=Server' 15532962292 /path/to/accounts.token
 ```
 
 The resolver asks Roblox to resolve the share invite and checks that the returned Place ID matches. It uses the resulting `privateServerLinkCode` in the Web Play URL. A game link that already contains that code can be converted offline.
 
 ```sh
-go run ./resolve 15532962292 'https://www.roblox.com/games/15532962292?privateServerLinkCode=YOUR_LINK_CODE'
+./brocli --print-url --vip-server-url 'https://www.roblox.com/games/15532962292?privateServerLinkCode=YOUR_LINK_CODE' 15532962292 /path/to/accounts.token
 ```
 
 The browser account still needs access to the private server. Offline conversion does not validate membership or invite expiration.
@@ -72,7 +72,7 @@ Neither command currently has a Job ID flag. This URL requests a specific instan
 
 ## Implementation reference
 
-- [Launcher](cmd/brocli/main.go) resolves each account's destination and starts the browser sessions.
-- [Resolver CLI](resolve/util.go) selects a game, VIP invite, or player lookup.
-- [Player follow](resolve/helpers/user.go) builds the `userId` follow URL and its `wasmJoinId`.
-- [VIP lookup](resolve/helpers/private.go) parses invites and checks the destination.
+- [Launcher](cmd/brocli/launch.go) resolves each account's destination and starts the browser sessions.
+- [Resolver](resolve/) turns a place, VIP invite, or player into a Web Play URL; `--print-url` prints it.
+- [Player follow](resolve/user.go) builds the `userId` follow URL and its `wasmJoinId`.
+- [VIP lookup](resolve/private.go) parses invites and checks the destination.

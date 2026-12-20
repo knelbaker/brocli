@@ -304,21 +304,19 @@ check fails or times out, brocli prints the headless GL renderer and GPU
 feature status when available, then exits with an error.
 
 
-## Resolve a Web Play link
+## Print a Web Play link
 
-From the repository root, supply a Place ID, a Place ID with a quoted VIP
-invite, or a User ID. The command prints one URL and exits without opening
-a browser. Errors go to stderr and return a nonzero exit code.
+Add `--print-url` to print each account's Web Play URL and exit without
+opening a browser. It takes the same destination arguments as a launch and
+requires an account file. Errors go to stderr and return a nonzero exit code.
 
 ```sh
-go run ./resolve 1537690962
-go run ./resolve 15532962292 'https://www.roblox.com/share?code=YOUR_CODE&type=Server'
-go run ./resolve --user 123456
-go run ./resolve --token /path/to/account.token --user 123456
+./brocli --print-url 1537690962 /path/to/accounts.token
+./brocli --print-url --vip-server-url 'https://www.roblox.com/share?code=YOUR_CODE&type=Server' 15532962292 /path/to/accounts.token
+./brocli --print-url --user 123456 /path/to/accounts.token
 ```
 
-User lookups and share invites use `~/.config/brocli/account.token` by default.
-Plain Place IDs and matching Roblox game links containing
-`privateServerLinkCode` work offline. A user lookup requires Roblox to show
-your account the player's current place and server. Keep VIP URLs private.
-Generating a link does not guarantee Web Play access or server selection.
+With several accounts, each line starts with `[line N]`. Follow URLs
+(`--user`) are tied to the account that resolved them, so open each one only
+in a browser signed in to that account. Keep VIP URLs private. Generating a
+link does not guarantee Web Play access or server selection.

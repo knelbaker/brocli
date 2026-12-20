@@ -1,11 +1,9 @@
-package helpers
+package resolve
 
 import (
 	"context"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -16,11 +14,7 @@ func (f mockTransport) RoundTrip(req *http.Request) (*http.Response, error) { re
 
 func mockResolver(t *testing.T, endpoint, body string) *Resolver {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "test.token")
-	if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	return &Resolver{TokenFile: path, transport: mockTransport(func(req *http.Request) (*http.Response, error) {
+	return &Resolver{token: "test", transport: mockTransport(func(req *http.Request) (*http.Response, error) {
 		want := "POST"
 		if strings.Contains(endpoint, "/users/authenticated") {
 			want = "GET"
@@ -54,10 +48,7 @@ func TestUser(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mock := mockResolver(t, "https://users.roblox.com/v1/users/authenticated", tc.me)
-			r := NewWithToken("test")
-			r.TokenFile = "missing"
-			r.transport = mock.transport
-			got, err := r.User(context.Background(), tc.target)
+			got, err := mock.User(context.Background(), tc.target)
 			if got != tc.want || (err != nil) != (tc.want == "") {
 				t.Fatalf("got %q, %v", got, err)
 			}
@@ -79,7 +70,7 @@ func TestGame(t *testing.T) {
 		{"share mismatch", "456", share, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := &Resolver{TokenFile: "missing"}
+			r := &Resolver{}
 			if tc.link == share {
 				r = mockResolver(t, "https://apis.roblox.com/sharelinks/v1/resolve-link", `{"privateServerInviteData":{"status":"Valid","placeId":123,"linkCode":9007199254740993}}`)
 			}

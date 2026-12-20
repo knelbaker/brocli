@@ -15,7 +15,7 @@ func TestDefaultDashboard(t *testing.T) {
 			t.Fatal(args, cfg, err)
 		}
 	}
-	for _, flag := range []string{"--no-tui", "--stats", "--tui=false"} {
+	for _, flag := range []string{"--no-tui", "--stats", "--tui=false", "--print-url"} {
 		cfg, err := parseArgs([]string{flag, "123", "demo.tokens"})
 		if err != nil || cfg.tui {
 			t.Fatal(flag, cfg, err)

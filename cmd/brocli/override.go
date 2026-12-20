@@ -13,7 +13,7 @@ import (
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 
-	"roblox-cli/resolve/helpers"
+	"roblox-cli/resolve"
 )
 
 const (
@@ -23,7 +23,7 @@ const (
 )
 
 func playtestAccessURLPattern(placeID string) (string, error) {
-	if _, err := helpers.PlaceURL(placeID); err != nil {
+	if _, err := resolve.PlaceURL(placeID); err != nil {
 		return "", err
 	}
 	return "https://" + playtestAccessHost + playtestAccessPath + placeID + "*", nil

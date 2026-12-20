@@ -1,4 +1,4 @@
-package helpers
+package resolve
 
 import (
 	"bytes"
@@ -8,13 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"time"
 )
 
 type Resolver struct {
-	TokenFile string
 	token     string
 	transport http.RoundTripper
 }
@@ -35,19 +32,7 @@ func (r *Resolver) get(ctx context.Context, endpoint string) (map[string]any, er
 func (r *Resolver) request(ctx context.Context, method, endpoint string, payload any) (map[string]any, error) {
 	token := r.token
 	if token == "" {
-		path := r.TokenFile
-		if path == "" {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return nil, errors.New("specify a session file with --token")
-			}
-			path = filepath.Join(home, ".config", "brocli", "account.token")
-		}
-		var err error
-		token, err = ReadToken(path)
-		if err != nil {
-			return nil, fmt.Errorf("%w (use --token FILE before the ID)", err)
-		}
+		return nil, errors.New("no Roblox session for this lookup")
 	}
 	var body []byte
 	if payload != nil {
