@@ -19,9 +19,10 @@ import (
 const watchPort = 6081
 
 // watcher streams one session at a time to a local page. capture runs until
-// watch ends, then undoes whatever it changed in the session.
+// watch ends, then undoes whatever it changed in the session, and returns an
+// error when that undo failed.
 type watcher struct {
-	capture func(session, watch context.Context, publish func([]byte))
+	capture func(session, watch context.Context, publish func([]byte)) error
 
 	mu      sync.Mutex
 	server  *http.Server
@@ -34,6 +35,7 @@ type watcher struct {
 	frame   []byte
 	seq     int
 	changed chan struct{} // closed on every frame and every start or stop
+	stuck   string        // a session whose undo failed, until the next watch key
 }
 
 // listenWatch binds 127.0.0.1 on watchPort or the next free port above it.
@@ -59,6 +61,7 @@ func listenNext(listen func(network, address string) (net.Listener, error)) (net
 func (w *watcher) toggle(session context.Context, label string, live bool) error {
 	w.mu.Lock()
 	watched := w.session != nil && w.session == session
+	w.stuck = ""
 	w.mu.Unlock()
 	if watched {
 		w.halt()
@@ -80,7 +83,7 @@ func (w *watcher) toggle(session context.Context, label string, live bool) error
 	w.mu.Unlock()
 	go func() {
 		defer close(done)
-		w.capture(session, watch, func(frame []byte) {
+		err := w.capture(session, watch, func(frame []byte) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			if w.done == done {
@@ -90,6 +93,9 @@ func (w *watcher) toggle(session context.Context, label string, live bool) error
 		})
 		stop()
 		w.mu.Lock()
+		if err != nil {
+			w.stuck = label
+		}
 		if w.done == done {
 			w.clear()
 		}
@@ -202,12 +208,17 @@ func (w *watcher) url() string {
 // notice is the dashboard text while a session is watched.
 func (w *watcher) notice() string {
 	w.mu.Lock()
-	watched, label := w.session != nil, w.label
+	watched, label, stuck := w.session != nil, w.label, w.stuck
 	w.mu.Unlock()
-	if !watched {
-		return ""
+	switch {
+	case watched && stuck != "":
+		return fmt.Sprintf("Watching %s at %s. %s may still be at watch size", label, w.url(), stuck)
+	case watched:
+		return fmt.Sprintf("Watching %s at %s", label, w.url())
+	case stuck != "":
+		return fmt.Sprintf("Could not return %s to low-power mode. It may still be at watch size", stuck)
 	}
-	return fmt.Sprintf("Watching %s at %s", label, w.url())
+	return ""
 }
 
 // The page reloads itself when watching starts, stops or switches.

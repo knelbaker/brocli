@@ -3,6 +3,7 @@ package dashboard
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -43,13 +44,14 @@ type fakeSessions struct {
 	lifted   map[context.Context]int
 	restored map[context.Context]int
 	frames   chan []byte
+	undo     error // what each capture returns
 }
 
 func newFakeSessions() *fakeSessions {
 	return &fakeSessions{lifted: map[context.Context]int{}, restored: map[context.Context]int{}, frames: make(chan []byte)}
 }
 
-func (f *fakeSessions) capture(session, watch context.Context, publish func([]byte)) {
+func (f *fakeSessions) capture(session, watch context.Context, publish func([]byte)) error {
 	f.mu.Lock()
 	f.lifted[session]++
 	f.mu.Unlock()
@@ -63,7 +65,9 @@ func (f *fakeSessions) capture(session, watch context.Context, publish func([]by
 		case frame := <-f.frames:
 			publish(frame)
 		case <-watch.Done():
-			return
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return f.undo
 		}
 	}
 }
@@ -176,6 +180,48 @@ func TestWatchSwitch(t *testing.T) {
 	}
 	if lifted, restored := fake.counts(second); lifted != 1 || restored != 1 || w.notice() != "" {
 		t.Fatalf("second: lifted %d, restored %d, notice %q", lifted, restored, w.notice())
+	}
+}
+
+// A failed undo leaves a notice naming the session until the next watch key.
+func TestWatchUndoFailed(t *testing.T) {
+	fake := newFakeSessions()
+	fake.undo = errors.New("timed out")
+	w := &watcher{capture: fake.capture}
+	defer w.close()
+	first, cancelFirst := context.WithCancel(t.Context())
+	defer cancelFirst()
+	second, cancelSecond := context.WithCancel(t.Context())
+	defer cancelSecond()
+	if err := w.toggle(first, "first", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.toggle(second, "second", true); err != nil {
+		t.Fatal(err)
+	}
+	if notice := w.notice(); !strings.Contains(notice, "Watching second") || !strings.Contains(notice, "first may still be at watch size") {
+		t.Fatalf("notice after switching: %q", notice)
+	}
+	fake.mu.Lock()
+	fake.undo = nil
+	fake.mu.Unlock()
+	if err := w.toggle(second, "second", true); err != nil {
+		t.Fatal(err)
+	}
+	if notice := w.notice(); notice != "" {
+		t.Fatalf("notice after a clean stop: %q", notice)
+	}
+	fake.mu.Lock()
+	fake.undo = errors.New("timed out")
+	fake.mu.Unlock()
+	if err := w.toggle(first, "first", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.toggle(first, "first", true); err != nil {
+		t.Fatal(err)
+	}
+	if notice := w.notice(); !strings.HasPrefix(notice, "Could not return first to low-power mode") {
+		t.Fatalf("notice after stopping: %q", notice)
 	}
 }
 
