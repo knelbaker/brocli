@@ -450,3 +450,20 @@ func TestWaitForLoginRetryAfter(t *testing.T) {
 		t.Fatalf("asked at %v", at)
 	}
 }
+
+// A failed save says why, and never shows the cookie.
+func TestSaveTokenFailureCause(t *testing.T) {
+	const secret = "SECRET-COOKIE-VALUE"
+	dir := t.TempDir()
+	// A folder where the token file should be makes the final rename fail.
+	if err := os.Mkdir(filepath.Join(dir, "alice.token"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "alice.token", "keep"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := saveToken(dir, "alice", secret, true)
+	if err == nil || (!strings.Contains(err.Error(), "file exists") && !strings.Contains(err.Error(), "is a directory")) || strings.Contains(err.Error(), secret) {
+		t.Fatalf("got %v", err)
+	}
+}

@@ -204,14 +204,14 @@ func inDomain(domain, want string) bool {
 
 // saveToken writes value to <dir>/<name>.token with mode 0600. With force it
 // replaces the file atomically; without, it never replaces one. Errors never
-// contain the value.
+// contain the value; the operating system's errors they include name paths only.
 func saveToken(dir, name, value string, force bool) (string, error) {
 	content := []byte(value + "\n")
 	if _, err := accounts.Read(bytes.NewReader(content)); err != nil {
 		return "", errors.New("the browser's session cookie is not a valid token")
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return "", fmt.Errorf("cannot create %s", dir)
+		return "", fmt.Errorf("cannot create %s: %w", dir, err)
 	}
 	path := filepath.Join(dir, name+".token")
 	if err := checkTokenFree(path, force); err != nil {
@@ -219,7 +219,7 @@ func saveToken(dir, name, value string, force bool) (string, error) {
 	}
 	tmp, err := os.CreateTemp(dir, "."+name+".token-*")
 	if err != nil {
-		return "", fmt.Errorf("cannot write in %s", dir)
+		return "", fmt.Errorf("cannot write in %s: %w", dir, err)
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(content)
@@ -242,7 +242,7 @@ func saveToken(dir, name, value string, force bool) (string, error) {
 		}
 	}
 	if err != nil {
-		return "", fmt.Errorf("cannot save %s", path)
+		return "", fmt.Errorf("cannot save %s: %w", path, err)
 	}
 	return path, nil
 }
