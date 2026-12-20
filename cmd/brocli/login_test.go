@@ -467,3 +467,32 @@ func TestSaveTokenFailureCause(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// The sign-in window gets no graphics or WebGPU flags.
+func TestLoginOptions(t *testing.T) {
+	t.Setenv("DISPLAY", ":99") // Satisfy VisibleWindow for the argument-recording stub.
+	t.Setenv("BROCLI_UNSAFE_WEBGPU", "")
+	dir := t.TempDir()
+	stub := filepath.Join(dir, "chromium")
+	args := filepath.Join(dir, "args")
+	t.Setenv("ARGS_FILE", args)
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_FILE\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	alloc, release := chromedp.NewExecAllocator(context.Background(), append(loginOptions(), chromedp.ExecPath(stub))...)
+	ctx, cancel := chromedp.NewContext(alloc)
+	// The stub exits after recording arguments, before the DevTools handshake.
+	launchErr := chromedp.Do(ctx)
+	cancel()
+	release()
+	data, err := os.ReadFile(args)
+	if err != nil {
+		t.Fatalf("%v (launch: %v)", err, launchErr)
+	}
+	flags := string(data)
+	for _, flag := range []string{"--headless", "--enable-unsafe-webgpu", "--enable-gpu", "--use-angle", "--use-gl", "--use-webgpu-adapter", "--no-sandbox"} {
+		if strings.Contains(flags, flag) {
+			t.Errorf("sign-in window has %s: %s", flag, flags)
+		}
+	}
+}

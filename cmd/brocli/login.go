@@ -19,7 +19,6 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"roblox-cli/internal/accounts"
-	"roblox-cli/internal/browser"
 	"roblox-cli/resolve"
 )
 
@@ -93,6 +92,12 @@ func checkTokenFree(path string, force bool) error {
 	return nil
 }
 
+// loginOptions starts a plain visible window. Signing in needs none of the
+// graphics flags a game session gets.
+func loginOptions() []chromedp.ExecAllocatorOption {
+	return append(chromedp.DefaultExecAllocatorOptions[:], chromedp.Flag("no-sandbox", false), chromedp.VisibleWindow)
+}
+
 // login opens a visible browser at target.signIn and saves the account's
 // token once sign-in completes. extra is appended to the allocator options.
 func login(ctx context.Context, target loginTarget, a loginArgs, out io.Writer, extra ...chromedp.ExecAllocatorOption) error {
@@ -111,7 +116,7 @@ func login(ctx context.Context, target loginTarget, a loginArgs, out io.Writer, 
 	}
 	// No user data folder option: chromedp uses a fresh temporary profile
 	// and removes it when the allocator is cancelled.
-	opts := append(browser.BaseOptions(true), extra...)
+	opts := append(loginOptions(), extra...)
 	alloc, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
 	defer cancelAlloc()
 	browser, cancel := chromedp.NewContext(alloc, chromedp.WithErrorf(func(string, ...any) {}))
