@@ -104,6 +104,7 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 		}
 	}()
 	var m measurements
+	var menu *actionMenu
 	var last []accountState
 	lastSelected := -1
 	selected := 0
@@ -130,10 +131,16 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 				lastSelected = -1
 			}
 		}
+		for len(d.actionResults) > 0 {
+			notice, noticeUntil = (<-d.actionResults).notice(), time.Now().Add(3*time.Second)
+			lastSelected = -1
+		}
 		rows := d.snapshot()
 		if selected != lastSelected || !slices.Equal(rows, last) {
 			if picking {
 				fmt.Print(picker.view(width, height))
+			} else if menu != nil {
+				fmt.Print(menu.view(rows[selected], countRunning(rows), width, height))
 			} else {
 				fmt.Print(renderDashboard(rows, m, selected, width, height, notice))
 			}
@@ -182,11 +189,40 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 				}
 				continue
 			}
+			if menu != nil {
+				lastSelected = -1
+				choice, all, done := menu.key(key, i == n-1)
+				if done {
+					menu = nil
+				}
+				if choice != nil {
+					noticeUntil = time.Now().Add(3 * time.Second)
+					switch {
+					case all:
+						notice = fmt.Sprintf("Running %s on %d account(s)", choice.Name, d.runActionAll(*choice))
+					case d.runAction(selected, *choice):
+						notice = fmt.Sprintf("Running %s on line %d", choice.Name, rows[selected].line)
+					default:
+						notice = "Account is not running or already has an action"
+					}
+				}
+				continue
+			}
 			if notice != "" {
 				notice = ""
 				lastSelected = -1
 			}
 			switch key {
+			case 'e':
+				if len(d.rows) > 0 {
+					menu = d.openActions()
+					lastSelected = -1
+				}
+			case 'c':
+				if d.cancelAction(selected) {
+					notice, noticeUntil = "Cancelling action", time.Now().Add(2*time.Second)
+					lastSelected = -1
+				}
 			case 'r':
 				go d.names.resolve(d.accounts[selected].Token)
 			case 'x':
@@ -208,6 +244,16 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 			}
 		}
 	}
+}
+
+func countRunning(rows []accountState) int {
+	n := 0
+	for _, r := range rows {
+		if r.state == "Running" {
+			n++
+		}
+	}
+	return n
 }
 
 func available(s string) string {

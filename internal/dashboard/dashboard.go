@@ -23,6 +23,10 @@ type Dashboard struct {
 	starting chan struct{}
 	sessions sync.WaitGroup
 	names    *usernameCache
+
+	// ActionsDir holds the .action files the action menu offers.
+	ActionsDir    string
+	actionResults chan actionResult
 }
 
 type accountRow struct {
@@ -31,6 +35,8 @@ type accountRow struct {
 	nextClick   time.Time
 	usernameKey [32]byte
 	cancel      context.CancelFunc
+	// actionCancel is set while an action runs on this account.
+	actionCancel context.CancelFunc
 }
 
 type accountState struct {
@@ -39,12 +45,13 @@ type accountState struct {
 	name, state, failure        string
 	usernameProblem             string
 	placeID, placeName, adapter string
+	action                      string // running action's name
 	ctx                         context.Context
 }
 
 // New returns a dashboard that will launch list when it runs.
 func New(list []accounts.Account) *Dashboard {
-	d := &Dashboard{accounts: list, starting: make(chan struct{}, 2)}
+	d := &Dashboard{accounts: list, starting: make(chan struct{}, 2), actionResults: make(chan actionResult, 64)}
 	for i, a := range list {
 		if a.Source != "" {
 			a.Line = i + 1

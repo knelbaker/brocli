@@ -112,6 +112,45 @@ when it has accounts.
 | `x` | Stop the selected session or cancel its launch. Other windows sharing Chromium stay open. |
 | `s` | Start a stopped account or retry a failed one with the original launch options. |
 | `r` | Retry an unresolved username for the selected account without restarting it. |
+| `e` | Open the action menu. Enter runs an action on the selected account; `*` runs it on every running account. |
+| `c` | Cancel the selected account's running action. Held keys are released. |
+
+### Actions
+
+An action is a timed sequence of key presses and clicks, stored as a
+`.action` file in `~/.config/brocli/actions/` (or the directory given with
+`--actions DIR`). The file name, without `.action`, is the action's name.
+Each line is one step. Blank lines and lines starting with `#` are ignored,
+and ` #` starts a comment on any step except `type`.
+
+```text
+# farm.action
+press space e          # tap each key in turn
+hold w 2s              # hold a key for a duration
+down shift             # press and keep held...
+click                  # left-click the centre of the window
+click 0.25 0.8 right   # click at a fraction of the window's width and height
+click 150px 150px      # click at a position in pixels from the top left
+up shift               # ...then release
+wait 500ms
+# type sends the rest of the line, including any #
+type hello world
+```
+
+Keys are letters, digits, punctuation, `space`, `enter`, `tab`, `escape`,
+`backspace`, `shift`, `ctrl`, `alt`, `up`, `down`, `left`, `right` and
+`f1`–`f12`. Durations use Go syntax (`500ms`, `2s`, `1m`) and are at most 10
+minutes per step, with up to 1000 steps per action. Pixel clicks outside the
+window fail the action; the default low-power window is 320×180, so fractions
+are safer if you switch between it and `--headed` or `--full-speed`.
+
+Input is sent through DevTools as trusted events, like the anti-AFK click,
+and only to a page on `play.roblox.com`. An account runs one action at a
+time; its status shows `▶ name` until the action finishes. Stopping the
+account or pressing `c` cancels it, and any keys or mouse buttons it was
+holding are released. The menu reloads the directory each time it opens,
+so edited files take effect without restarting. Files that fail to parse
+are skipped and counted at the bottom of the menu.
 
 Launching overlapping groups skips active tokens and restarts stopped
 ones. Each account has its own row. The dashboard stays open when the

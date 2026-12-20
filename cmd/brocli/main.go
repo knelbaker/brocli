@@ -62,7 +62,9 @@ func run(parent context.Context, args []string) error {
 	}
 	launch := newLauncher(parent, cfg, pool, cfg.lowPower && (cfg.tui || len(list) > 1))
 	if cfg.tui {
-		return dashboard.New(list).Run(parent, directory, launch)
+		d := dashboard.New(list)
+		d.ActionsDir = cfg.actionsDir
+		return d.Run(parent, directory, launch)
 	}
 	fmt.Printf("Starting %d session(s). Press Ctrl+C to close all.\n", len(list))
 	if cfg.stats {

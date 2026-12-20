@@ -261,7 +261,11 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 		s.put(muted, bg, fmt.Sprintf("%5d  ", r.line))
 		s.put(bright, bg, fmt.Sprintf("%-*s  ", nameWidth, accountLabel(r, nameWidth)))
 		color, icon := statusStyle(r.state)
-		s.put(color, bg, fmt.Sprintf("%s %-10s", icon, r.state))
+		state := r.state
+		if r.action != "" {
+			color, icon, state = cyan, "▶", shortLabel(r.action, 10)
+		}
+		s.put(color, bg, fmt.Sprintf("%s %-10s", icon, state))
 		timer, shade := "–", muted
 		if r.clickIn > 0 {
 			timer = fmt.Sprintf("%02d:%02d", r.clickIn/time.Minute, r.clickIn%time.Minute/time.Second)
@@ -292,6 +296,8 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 	s.put(base, lilac, " ◆ ")
 	if notice != "" {
 		s.put(gold, panel, " "+notice)
+	} else if r.action != "" {
+		s.put(cyan, panel, " Running action "+shortLabel(r.action, 30)+"  ·  c cancel")
 	} else if r.failure != "" {
 		s.put(coral, panel, " "+r.failure)
 	} else if r.usernameProblem != "" {
@@ -314,6 +320,12 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 	s.put(muted, base, " start  ")
 	s.put(cyan, base, "a")
 	s.put(muted, base, " spawn  ")
+	s.put(cyan, base, "e")
+	s.put(muted, base, " action  ")
+	if r.action != "" {
+		s.put(coral, base, "c")
+		s.put(muted, base, " cancel  ")
+	}
 	if wide {
 		s.put(cyan, base, "g/G")
 		s.put(muted, base, " first/last  ")
