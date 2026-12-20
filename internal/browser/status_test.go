@@ -527,9 +527,9 @@ func TestSignedOutBrowser(t *testing.T) {
 
 	parent, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	rules := "MAP www.roblox.com " + server.Listener.Addr().String() + ", MAP *.roblox.com ~NOTFOUND, MAP roblox.com ~NOTFOUND"
+	rules := "MAP www.roblox.com " + server.Listener.Addr().String() + ", MAP * ~NOTFOUND"
 	opts := append(GraphicsOptions(LowPowerOptions(BaseOptions(false)), false, "swiftshader"),
-		chromedp.ExecPath(path), chromedp.Flag("host-resolver-rules", rules))
+		chromedp.ExecPath(path), chromedp.Flag("host-resolver-rules", rules), chromedp.Flag("no-proxy-server", true))
 	var pool Pool
 	session, closeSession, err := pool.Open(parent, parent, "swiftshader", opts, true)
 	if err != nil {

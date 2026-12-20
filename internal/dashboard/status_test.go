@@ -487,8 +487,9 @@ func TestSignedOutDashboardBrowser(t *testing.T) {
 	parent, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	addr := server.Listener.Addr().String()
-	rules := "MAP play.roblox.com " + addr + ", MAP www.roblox.com " + addr + ", MAP *.roblox.com ~NOTFOUND, MAP roblox.com ~NOTFOUND"
-	base := append(browser.LowPowerOptions(browser.BaseOptions(false)), chromedp.ExecPath(path), chromedp.Flag("host-resolver-rules", rules))
+	rules := "MAP play.roblox.com " + addr + ", MAP www.roblox.com " + addr + ", MAP * ~NOTFOUND"
+	base := append(browser.LowPowerOptions(browser.BaseOptions(false)), chromedp.ExecPath(path),
+		chromedp.Flag("host-resolver-rules", rules), chromedp.Flag("no-proxy-server", true))
 	pool := &browser.Pool{Quiet: true}
 	const link = "http://play.roblox.com/games/start?placeId=1"
 	launch := func(ctx context.Context, token string, s browser.Session, ready func()) error {
