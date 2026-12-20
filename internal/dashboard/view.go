@@ -138,7 +138,7 @@ func (s *screen) title(rows []accountState, selected int, driver string) {
 	}
 	if place == "" {
 		place = "Resolving place..."
-		if r.state == "Failed" || r.state == "Stopped" {
+		if r.state == "Stopped" || browser.FailedState(r.state) {
 			place = "No active place"
 		}
 	}

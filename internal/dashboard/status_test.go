@@ -418,3 +418,13 @@ func TestLiveStatesDashboard(t *testing.T) {
 		}
 	}
 }
+
+// A signed-out or challenge row without a place reads like a stopped one.
+func TestSignedOutHeader(t *testing.T) {
+	for _, state := range []string{browser.StateSignedOut, browser.StateChallenge, "Failed", "Stopped"} {
+		frame := renderDashboard([]accountState{{line: 1, state: state}}, measurements{}, 0, 80, 24, "")
+		if !strings.Contains(frame, "No active place") || strings.Contains(frame, "Resolving place") {
+			t.Fatalf("%s: %s", state, frame)
+		}
+	}
+}
