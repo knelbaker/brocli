@@ -71,10 +71,15 @@ Web Play viewport hits a canvas. This can activate in-game controls.
 
 This opens a visible Chrome or Chromium window on Roblox's sign-in page.
 It needs a display. On Linux it stops with an error when neither `DISPLAY`
-nor `WAYLAND_DISPLAY` is set. The window uses a fresh temporary profile.
+nor `WAYLAND_DISPLAY` is set. The window uses a fresh temporary profile
+and none of the graphics or WebGPU flags that game sessions get.
 Sign in as usual. About once a second brocli reads the browser's cookies and checks
 any `.ROBLOSECURITY` cookie against Roblox's authenticated-user endpoint.
-The last value Roblox answered with HTTP 401 is not checked again.
+The last value Roblox answered with HTTP 401 is not checked again. After
+any other failed check, such as HTTP 429 or a server error, brocli does
+not ask again until a wait has passed, also for a new cookie value. The
+wait starts at 2 seconds, doubles after each such failure up to a minute,
+and is never shorter than the `Retry-After` header.
 When Roblox accepts it, brocli saves the token, prints
 `Signed in as <username>. Saved <path>` and closes the window.
 
@@ -84,7 +89,8 @@ cannot contain a path separator. brocli creates a missing folder with
 mode 0700 and writes the file with mode 0600, through a temporary file in
 the same folder. If the file already exists, brocli stops before opening
 the browser. Without `--force` it also never replaces a file that appears
-while you sign in. Pass `--force` to replace it.
+while you sign in. Pass `--force` to replace it. If saving fails, the
+message includes the operating system's reason.
 
 brocli never prints the cookie and never signs the account out. It gives
 up after 10 minutes and saves nothing.
@@ -263,17 +269,20 @@ Running, In game and Not in game all count as running in the header and
 for actions, and keep the anti-idle clicks. Signed out and Challenge come
 from the page address, not from presence: the first path segment, after
 an optional locale such as `de` or `en-us`, is `login` or `challenge`, in
-any case. They stop the clicks and presence polls,
-count as failed and stay until you stop the session, also when you
-quit. A headless session also ends. A visible window stays open so you
-can sign in. Plain-log runs watch the page the same way, and a
+any case. They stop the clicks, the presence polls and any running
+action, count as failed and stay until you stop the session, also when
+you quit. A headless session also ends. A visible window stays open, but
+the row does not recover after that: restart the session, or save the
+account again with `brocli login`, because signing in inside that window
+does not update the token file. Plain-log runs watch the page the same way, and a
 `--no-tui --headed` window that reached either page still counts as failed
 in the exit message and exit code after Ctrl+C. A tab crash ends any session as **Failed**, with
 `Tab crashed` in the detail line.
 
 Each dashboard session looks up its user ID with its own cookie. From
 the page load it then sends one presence request a minute with that
-same cookie. A Running row becomes In game when presence reports a game.
+same cookie. Only the first one, or one after Roblox replaced its CSRF
+token, is sent twice: once to fetch the token and once with it. A Running row becomes In game when presence reports a game.
 It becomes Not in game when presence has put it in game before and two
 answers in a row say it is not, or when it was never in game and an
 answer 3 minutes or more after the load says it is not. A later in-game
@@ -319,7 +328,11 @@ terminal is wide enough to show it next to `q quit`.
 
 A low-power session with the 320×180 viewport changes while watched. Its
 viewport becomes 960×540 and its animation callbacks run at 15 FPS. Both
-return to the low-power settings when watching stops. A session at any
+return to the low-power settings when watching stops. Switching or
+stopping a watch can pause the dashboard's keys for a few seconds while
+the previous session returns to low-power mode. If that fails, the
+dashboard says the session may still be at watch size until the next
+`w`; watching that session again puts it back when you stop. A session at any
 other viewport, such as one started with `--headed` or `--full-speed`,
 is streamed unchanged. Sessions that are not watched are not touched.
 
