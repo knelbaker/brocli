@@ -107,7 +107,20 @@ pass the token folder to the launcher:
 Headless sessions default to a 320×180 viewport. Web Play window animation
 callbacks target 15 FPS until the document loads, 5 FPS for the first
 minute after load, then 2 FPS. Navigation restarts this schedule. It
-doesn't depend on in-game activity. Low-power launches also disable audio
+doesn't depend on in-game activity. Low-power Web Play pages also let a
+`MessageChannel` made in the page deliver at most once every 16 ms:
+messages posted in between wait and then arrive together, in order, until
+one of its ports is seen being handed off. This caps the web client's main
+loop at about 60 turns a second, also while watched. Loops on
+`window.postMessage`, timers, or a new channel per turn are not capped.
+A port handed off through a window the cap does not run in, such as a
+cross-origin frame or a popup, loses the messages still waiting on it,
+and a waiting message is copied when posted, so very large messages cost
+about twice as much to post. Messages still waiting when the receiving
+port closes or its frame unloads are dropped. Across several measured
+sessions of one account on one place this cut the browser from about
+1.45 cores to between 0.3 and 0.5; it is not a promise for other places.
+Low-power launches also disable audio
 input and output, speech APIs, print preview and domain reliability reporting. Rendering in workers or on independent timers may
 continue at a higher rate. If loading, gameplay, or the keepalive click
 has trouble, use `--full-speed` to restore the browser's normal viewport

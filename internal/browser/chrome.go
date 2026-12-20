@@ -14,12 +14,15 @@ import (
 //go:embed frames.js
 var limitFrames string
 
+//go:embed loops.js
+var limitLoops string
+
 func ConfigureLowPower(ctx context.Context) error {
 	if err := chromedp.Do(ctx, chromedp.EmulateViewport(320, 180)); err != nil {
 		return err
 	}
 	_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{
-		Source: limitFrames,
+		Source: limitFrames + limitLoops,
 	})
 	return err
 }
