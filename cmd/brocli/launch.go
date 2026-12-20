@@ -5,149 +5,125 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
-	"sync"
-	"time"
 
-	"github.com/chromedp/cdproto/network"
-	"github.com/chromedp/chromedp"
+	"roblox-cli/internal/accounts"
+	"roblox-cli/internal/browser"
+	"roblox-cli/resolve"
 )
 
-type sessionLog struct {
-	out, err *log.Logger
-	row      *accountRow
+// newLauncher returns the per-account launch used by both the dashboard and
+// plain log mode: resolve the destination as that account, open a browser
+// window (shared when shared is set), and run Web Play in it.
+func newLauncher(parent context.Context, cfg launchConfig, pool *browser.Pool, shared bool) browser.LaunchFunc {
+	backend := os.Getenv("BROCLI_VULKAN_ANGLE")
+	base := browser.BaseOptions(cfg.headed)
+	if cfg.lowPower {
+		base = browser.LowPowerOptions(base)
+	}
+	return func(ctx context.Context, token string, s browser.Session, ready func()) error {
+		link, err := resolveLink(ctx, token, cfg)
+		if err != nil {
+			return err
+		}
+		destination, err := url.Parse(link)
+		if err != nil {
+			return errors.New("resolver returned an invalid Web Play URL")
+		}
+		placeID := destination.Query().Get("placeId")
+		if placeID == "" && cfg.byUser {
+			s.Progress().SetPlace("", "Following user "+cfg.id)
+		} else {
+			s.Progress().SetPlace(placeID, "")
+		}
+		return s.WithGPUFallback(ctx, cfg.headed, backend, func(mode string) error {
+			s.Progress().Status("Starting", nil)
+			opts := browser.GraphicsOptions(base, cfg.headed, mode)
+			window, closeWindow, err := pool.Open(parent, ctx, mode, opts, shared)
+			if err != nil {
+				return err
+			}
+			defer closeWindow()
+			s.Progress().Status("Loading", window)
+			return s.Run(ctx, window, token, placeID, link, browser.RunOptions{
+				Headed:        cfg.headed,
+				LowPower:      cfg.lowPower,
+				AllowSoftware: mode == "" || mode == "swiftshader",
+				TrackStats:    cfg.stats && !cfg.tui,
+			}, ready, &pool.Stats)
+		})
+	}
 }
 
-type launchFunc func(context.Context, string, sessionLog, func()) error
-
-func launchOne(ctx context.Context, starting chan struct{}, token string, logs sessionLog, launch launchFunc) error {
-	select {
-	case starting <- struct{}{}:
-	case <-ctx.Done():
-		return nil
-	}
-	// A launch can fail before it signals readiness, including during fallback.
-	ready := sync.OnceFunc(func() { <-starting })
-	defer ready()
-	if ctx.Err() != nil {
-		return nil
-	}
-	logs.row.status("Resolving", nil)
-	err := launch(ctx, token, logs, ready)
-	if ctx.Err() != nil {
-		return nil
-	}
-	return err
-}
-
-func launchAll(ctx context.Context, accounts []account, launch launchFunc) error {
+// launchAll runs every account with plain logs, at most two starting at once,
+// and waits for all of them to end.
+func launchAll(ctx context.Context, list []accounts.Account, launch browser.LaunchFunc) error {
 	starting := make(chan struct{}, 2)
-	results := make(chan error, len(accounts))
-	for _, a := range accounts {
+	results := make(chan error, len(list))
+	for _, a := range list {
 		go func() {
 			prefix := ""
-			if len(accounts) > 1 {
-				prefix = fmt.Sprintf("[line %d] ", a.line)
+			if len(list) > 1 {
+				prefix = fmt.Sprintf("[line %d] ", a.Line)
 			}
-			logs := sessionLog{out: log.New(os.Stdout, prefix, 0), err: log.New(os.Stderr, prefix, 0)}
-			err := launchOne(ctx, starting, a.token, logs, launch)
+			s := browser.Session{Out: log.New(os.Stdout, prefix, 0), Err: log.New(os.Stderr, prefix, 0)}
+			err := browser.LaunchOne(ctx, starting, a.Token, s, launch)
 			if err != nil {
-				logs.err.Println("brocli:", err)
+				s.Err.Println("brocli:", err)
 			}
 			results <- err
 		}()
 	}
 	failed := 0
-	for range accounts {
+	for range list {
 		if <-results != nil {
 			failed++
 		}
 	}
 	if failed > 0 {
-		return fmt.Errorf("%d of %d browser sessions failed", failed, len(accounts))
+		return fmt.Errorf("%d of %d browser sessions failed", failed, len(list))
 	}
 	return nil
 }
 
-func setSession(ctx context.Context, token string) error {
-	_, err := chromedp.Call(ctx, network.SetCookies, network.SetCookiesParams{
-		Cookies: []*network.CookieParam{{
-			Name: ".ROBLOSECURITY", Value: token, Domain: ".roblox.com",
-			Path: "/", Secure: true, HTTPOnly: true,
-		}},
-	})
-	if err != nil {
-		return errors.New("browser could not set the session cookie")
-	}
-	return nil
-}
-
-func (logs sessionLog) runBrowser(parent, ctx context.Context, token, placeID, url string, cfg launchConfig, allowSoftware bool, ready func(), stats *sessionStats) error {
-	headed := cfg.headed
-	if cfg.lowPower {
-		if err := configureLowPower(ctx); err != nil {
-			return fmt.Errorf("cannot configure low power mode: %w", err)
-		}
-	}
-	if err := setSession(ctx, token); err != nil {
-		return err
-	}
-	// Follow-user URLs carry no placeId; they pass the page's join check
-	// with wasmJoinId instead of the per-place playtest override.
-	if placeID != "" {
-		if err := logs.enablePlaytestOverride(ctx, placeID); err != nil {
-			return err
-		}
-	}
-	if headed {
-		logs.checkBrowserAccount(ctx)
-		logs.watchLaunch(ctx)
-	}
-	load, cancel := context.WithTimeout(ctx, 60*time.Second)
-	resp, err := chromedp.Run(load, chromedp.NavigateResponse(url))
-	cancel()
-	var loadErr error
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		loadErr = errors.New("Web Play timed out after 60 seconds")
-	case err != nil || resp == nil:
-		loadErr = errors.New("could not load Roblox Web Play")
-	case resp.Status >= 400:
-		loadErr = fmt.Errorf("Roblox returned HTTP %d", resp.Status)
-	default:
-		logs.out.Printf("Web Play page loaded (HTTP %d).\n", resp.Status)
-	}
-	if loadErr != nil {
-		if !headed {
-			return loadErr
-		}
-		logs.err.Println("brocli:", loadErr)
-	}
-	if !headed {
-		if err := logs.checkWebGPU(ctx, allowSoftware); err != nil {
-			return err
-		}
-	}
-	ready()
-	if loadErr != nil {
-		logs.row.status("Load error", ctx)
+// resolveLink asks Roblox, as the given account, for the Web Play URL of cfg's
+// destination. Follow URLs are tied to that account (see resolve.FollowURL).
+func resolveLink(ctx context.Context, token string, cfg launchConfig) (string, error) {
+	resolver := resolve.NewWithToken(token)
+	var link string
+	var err error
+	if cfg.byUser {
+		link, err = resolver.User(ctx, cfg.id)
 	} else {
-		logs.row.status("Running", ctx)
-		if headed && logs.row != nil {
-			go logs.row.readAdapter(ctx)
-		}
-		if cfg.stats && !cfg.tui {
-			unregister := stats.track(ctx, logs)
-			defer unregister()
-		}
-		stats.active.Add(1)
-		defer stats.active.Add(-1)
-		go logs.row.keepGameActive(ctx, logs.clickGame)
+		link, err = resolver.Game(ctx, cfg.id, cfg.vipServerURL)
 	}
-	logs.printDetails(ctx, token, placeID)
-	<-ctx.Done()
-	if parent.Err() == nil && !headed {
-		return errors.New("browser closed unexpectedly")
+	if err != nil {
+		return "", fmt.Errorf("could not resolve Web Play destination: %w", err)
+	}
+	return link, nil
+}
+
+// printURLs resolves the destination for each account and prints its URL
+// without starting a browser. Open each URL only in a browser signed in to the
+// account it was printed for.
+func printURLs(ctx context.Context, list []accounts.Account, cfg launchConfig) error {
+	failed := 0
+	for _, a := range list {
+		prefix := ""
+		if len(list) > 1 {
+			prefix = fmt.Sprintf("[line %d] ", a.Line)
+		}
+		link, err := resolveLink(ctx, a.Token, cfg)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%sbrocli: %v\n", prefix, err)
+			failed++
+			continue
+		}
+		fmt.Println(prefix + link)
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d lookups failed", failed, len(list))
 	}
 	return nil
 }

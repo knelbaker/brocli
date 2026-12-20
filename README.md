@@ -182,7 +182,7 @@ such as `DRI_PRIME`, automatic Chromium backend selection
 (`BROCLI_VULKAN_ANGLE=0`) and SwiftShader skip this rotation.
 
 To test grouping and canvas input on a local page without credentials,
-run `BROCLI_TEST_CHROME="$(command -v chromium)" go test ./cmd/brocli -run TestSharedWindows -count=1` with Chromium installed.
+run `BROCLI_TEST_CHROME="$(command -v chromium)" go test ./internal/browser ./internal/dashboard -run "TestSharedWindows|TestMeasureSharedBrowser" -count=1` with Chromium installed.
 
 ## Ubuntu development container
 

@@ -72,7 +72,7 @@ Neither command currently has a Job ID flag. This URL requests a specific instan
 
 ## Implementation reference
 
-- [Launcher](cmd/brocli/launch.go) resolves each account's destination and starts the browser sessions.
+- [Launcher](cmd/brocli/launch.go) resolves each account's destination and hands it to [browser sessions](internal/browser/session.go).
 - [Resolver](resolve/) turns a place, VIP invite, or player into a Web Play URL; `--print-url` prints it.
 - [Player follow](resolve/user.go) builds the `userId` follow URL and its `wasmJoinId`.
 - [VIP lookup](resolve/private.go) parses invites and checks the destination.
