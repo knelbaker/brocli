@@ -428,3 +428,19 @@ func TestSignedOutHeader(t *testing.T) {
 		}
 	}
 }
+
+// A running action stops when the page lands on sign-in or challenge or the
+// tab crashes.
+func TestPageEndCancelsAction(t *testing.T) {
+	for _, state := range []string{browser.StateSignedOut, browser.StateChallenge, "Failed"} {
+		d := New([]accounts.Account{{Line: 1}})
+		d.rows[0].Status("Running", nil)
+		action, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		d.rows[0].actionCancel = cancel
+		d.rows[0].End(state, "page ended", nil)
+		if action.Err() == nil {
+			t.Fatalf("%s: action still runs", state)
+		}
+	}
+}

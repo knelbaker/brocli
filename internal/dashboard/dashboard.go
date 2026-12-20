@@ -111,7 +111,12 @@ func (r *accountRow) End(state, reason string, ctx context.Context) {
 	if r.data.state != "Stopping" && r.data.failure == "" {
 		r.data.failure = reason
 	}
+	cancelAction := r.actionCancel
 	r.mu.Unlock()
+	// An action ends with the page.
+	if cancelAction != nil {
+		cancelAction()
+	}
 	r.Status(state, ctx)
 }
 
