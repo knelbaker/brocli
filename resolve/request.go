@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 )
 
 type Resolver struct {
 	token     string
 	transport http.RoundTripper
+	mu        sync.Mutex
+	csrf      string // the last X-CSRF-Token Roblox handed out, sent with later requests
 }
 
 // NewWithToken uses an account's already loaded session value.
@@ -41,7 +44,9 @@ func (r *Resolver) request(ctx context.Context, method, endpoint string, payload
 			return nil, err
 		}
 	}
-	var csrf string
+	r.mu.Lock()
+	csrf := r.csrf
+	r.mu.Unlock()
 	client := http.Client{Transport: r.transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 	for attempt := 0; attempt < 2; attempt++ {
@@ -79,6 +84,9 @@ func (r *Resolver) request(ctx context.Context, method, endpoint string, payload
 		}
 		if res.StatusCode == 403 && attempt == 0 && res.Header.Get("X-CSRF-Token") != "" {
 			csrf = res.Header.Get("X-CSRF-Token")
+			r.mu.Lock()
+			r.csrf = csrf
+			r.mu.Unlock()
 			continue
 		}
 		if res.StatusCode == http.StatusTooManyRequests {

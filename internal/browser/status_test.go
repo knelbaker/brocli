@@ -473,6 +473,30 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// One session's presence polls share one resolver, so after the first poll
+// fetched the CSRF token each poll is a single request.
+func TestPresencePollOneRequest(t *testing.T) {
+	var methods []string
+	saved := http.DefaultTransport
+	defer func() { http.DefaultTransport = saved }()
+	http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		methods = append(methods, req.Method+" "+req.URL.Host)
+		if req.Header.Get("X-CSRF-Token") != "kept" {
+			return &http.Response{StatusCode: 403, Header: http.Header{"X-Csrf-Token": {"kept"}}, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"userPresences":[{"userId":42,"userPresenceType":2}]}`))}, nil
+	})
+	check := robloxPresence("private-one")
+	for range 3 {
+		if inGame, _, err := check(t.Context(), "private-one", 42); !inGame || err != nil {
+			t.Fatal(inGame, err)
+		}
+	}
+	if len(methods) != 4 {
+		t.Fatalf("%d requests for 3 polls: %v", len(methods), methods)
+	}
+}
+
 // Run with BROCLI_TEST_CHROME set to the browser executable. The real Run
 // loads a sign-in page that a local server serves as www.roblox.com. Chrome
 // resolves every other roblox.com host to nothing and Go's HTTP transport,

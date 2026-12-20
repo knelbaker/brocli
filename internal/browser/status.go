@@ -233,12 +233,17 @@ func robloxUserID(ctx context.Context, token string) (int64, error) {
 	return user.ID, err
 }
 
-// robloxPresence asks presence.roblox.com with the account's own cookie.
-func robloxPresence(ctx context.Context, token string, userID int64) (bool, time.Duration, error) {
-	inGame, err := resolve.NewWithToken(token).Presence(ctx, userID)
-	var limited *resolve.RateLimitError
-	if errors.As(err, &limited) {
-		return false, limited.RetryAfter, errors.Join(errRateLimited, err)
+// robloxPresence asks presence.roblox.com with the account's own cookie. Each
+// session makes one and keeps it, so the resolver's CSRF token is reused and a
+// poll is one request.
+func robloxPresence(token string) presenceFunc {
+	resolver := resolve.NewWithToken(token)
+	return func(ctx context.Context, _ string, userID int64) (bool, time.Duration, error) {
+		inGame, err := resolver.Presence(ctx, userID)
+		var limited *resolve.RateLimitError
+		if errors.As(err, &limited) {
+			return false, limited.RetryAfter, errors.Join(errRateLimited, err)
+		}
+		return inGame, 0, err
 	}
-	return inGame, 0, err
 }

@@ -187,7 +187,7 @@ func (s Session) Run(parent, ctx context.Context, token, placeID, url string, op
 		go keepGameActive(active, s.Progress(), s.clickGame)
 		// Plain log mode has no rows to show presence in.
 		if s.Report != nil {
-			go watchPresence(active, s.Report, token, robloxUserID, robloxPresence)
+			go watchPresence(active, s.Report, token, robloxUserID, robloxPresence(token))
 		}
 	}
 	s.printDetails(ctx, token, placeID)

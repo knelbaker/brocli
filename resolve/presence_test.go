@@ -108,3 +108,29 @@ func TestRetryAfter(t *testing.T) {
 		}
 	}
 }
+
+// One resolver keeps the CSRF token between calls and replaces it when a 403
+// says it is stale.
+func TestPresenceKeepsCSRFToken(t *testing.T) {
+	current := "first"
+	var sent []string
+	r := NewWithToken("test")
+	r.transport = mockTransport(func(req *http.Request) (*http.Response, error) {
+		sent = append(sent, req.Header.Get("X-CSRF-Token"))
+		if req.Header.Get("X-CSRF-Token") != current {
+			return &http.Response{StatusCode: 403, Header: http.Header{"X-Csrf-Token": {current}}, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"userPresences":[{"userId":42,"userPresenceType":2}]}`))}, nil
+	})
+	for round := range 3 {
+		if round == 2 {
+			current = "second"
+		}
+		if inGame, err := r.Presence(context.Background(), 42); !inGame || err != nil {
+			t.Fatal(round, inGame, err)
+		}
+	}
+	if want := []string{"", "first", "first", "first", "second"}; strings.Join(sent, ",") != strings.Join(want, ",") {
+		t.Fatalf("sent tokens %q, want %q", sent, want)
+	}
+}
