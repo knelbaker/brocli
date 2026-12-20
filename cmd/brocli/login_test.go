@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -374,5 +375,78 @@ func TestSaveTokenNoOverwriteRace(t *testing.T) {
 		if len(entries) != 1 {
 			t.Fatalf("round %d: left %d files", round, len(entries))
 		}
+	}
+}
+
+// slowServer answers every users request with status and records when each
+// came. Each poll offers a new cookie value.
+func slowServer(t *testing.T, status func(n int) (int, string)) (loginTarget, cookieSource, func() []time.Duration) {
+	var mu sync.Mutex
+	var at []time.Duration
+	start := time.Now()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		at = append(at, time.Since(start))
+		n := len(at)
+		mu.Unlock()
+		code, retry := status(n)
+		if retry != "" {
+			w.Header().Set("Retry-After", retry)
+		}
+		w.WriteHeader(code)
+		if code == http.StatusOK {
+			w.Write([]byte(`{"id":7,"name":"alice"}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	var polls atomic.Int32
+	cookies := func(context.Context) ([]*network.Cookie, error) {
+		return []*network.Cookie{{Name: ".ROBLOSECURITY", Value: fmt.Sprintf("value-%d", polls.Add(1)), Domain: ".roblox.com"}}, nil
+	}
+	times := func() []time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(at)
+	}
+	return loginTarget{cookieDomain: "roblox.com", usersBase: server.URL}, cookies, times
+}
+
+// After a failed check that is not a 401 the users endpoint is not asked
+// again until a doubling backoff has passed, even for a new cookie value.
+func TestWaitForLoginBackoff(t *testing.T) {
+	savedBackoff, savedMax := loginBackoff, loginMaxBackoff
+	defer func() { loginBackoff, loginMaxBackoff = savedBackoff, savedMax }()
+	loginBackoff, loginMaxBackoff = 20*time.Millisecond, 80*time.Millisecond
+	target, cookies, times := slowServer(t, func(int) (int, string) { return http.StatusInternalServerError, "" })
+	if _, _, err := waitForLogin(t.Context(), target, cookies, time.Millisecond, 600*time.Millisecond); err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatal(err)
+	}
+	at := times()
+	if len(at) < 2 || len(at) > 12 {
+		t.Fatalf("asked %d times, first at %v", len(at), at[:min(len(at), 12)])
+	}
+	want := 20 * time.Millisecond
+	for i := 1; i < len(at); i++ {
+		if gap := at[i] - at[i-1]; gap < want {
+			t.Fatalf("request %d came %v after the one before, want at least %v: %v", i, gap, want, at)
+		}
+		want = min(2*want, 80*time.Millisecond)
+	}
+}
+
+// A rate limit's Retry-After is waited out when it is longer than the backoff.
+func TestWaitForLoginRetryAfter(t *testing.T) {
+	target, cookies, times := slowServer(t, func(n int) (int, string) {
+		if n == 1 {
+			return http.StatusTooManyRequests, "3"
+		}
+		return http.StatusOK, ""
+	})
+	token, user, err := waitForLogin(t.Context(), target, cookies, time.Millisecond, 10*time.Second)
+	if err != nil || token == "" || user.Name != "alice" {
+		t.Fatal(token, user, err)
+	}
+	if at := times(); len(at) != 2 || at[1]-at[0] < 3*time.Second {
+		t.Fatalf("asked at %v", at)
 	}
 }

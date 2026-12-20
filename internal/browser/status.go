@@ -183,15 +183,21 @@ func watchPresence(ctx context.Context, r Reporter, token string, userID func(co
 	var id int64
 	seen, misses := false, 0
 	for {
+		var retryAfter time.Duration
 		if id == 0 {
 			// A failed lookup backs off like a rate-limited poll.
-			if id, _ = userID(ctx, token); id > 0 {
+			var err error
+			if id, err = userID(ctx, token); id > 0 {
 				interval = presenceInterval
 			} else {
 				id, interval = 0, min(2*interval, presenceMaxInterval)
+				var limited *resolve.RateLimitError
+				if errors.As(err, &limited) {
+					retryAfter = limited.RetryAfter
+				}
 			}
 		}
-		wait := interval
+		wait := max(interval, retryAfter)
 		if id > 0 {
 			inGame, retryAfter, err := check(ctx, token, id)
 			switch {

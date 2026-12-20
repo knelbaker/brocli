@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
+
+	"roblox-cli/resolve"
 )
 
 // stateRecorder keeps a session's state the way a dashboard row does for the
@@ -316,6 +318,35 @@ func TestUserIDLookupBackoff(t *testing.T) {
 		}
 		if fmt.Sprint(lookups) != fmt.Sprint([]int{0, 120, 360, 840, 1440, 2040}) || fmt.Sprint(polls) != fmt.Sprint([]int{2040, 2100}) {
 			t.Fatalf("lookups at %v, polls at %v", lookups, polls)
+		}
+	})
+}
+
+// A rate-limited user-ID lookup waits out Retry-After when it is longer than
+// the backoff.
+func TestUserIDLookupRetryAfter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		row := &stateRecorder{}
+		row.Status("Running", nil)
+		start := time.Now()
+		var lookups []int
+		userID := func(context.Context, string) (int64, error) {
+			lookups = append(lookups, int(time.Since(start)/time.Second))
+			if len(lookups) == 1 {
+				return 0, fmt.Errorf("lookup: %w", &resolve.RateLimitError{RetryAfter: 15 * time.Minute})
+			}
+			return 42, nil
+		}
+		var record pollLog
+		go watchPresence(ctx, row, "private-one", userID, fakePresence(t, []presencePoll{{inGame: true}}, &record))
+		time.Sleep(900*time.Second + time.Millisecond)
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		if fmt.Sprint(lookups) != fmt.Sprint([]int{0, 900}) || len(record.times()) != 1 {
+			t.Fatalf("lookups at %v, polls at %v", lookups, record.times())
 		}
 	})
 }

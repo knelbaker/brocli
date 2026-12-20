@@ -29,6 +29,9 @@ func lookup(ctx context.Context, url, token string, result any) error {
 		return errors.New("request failed")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return lookupLimit{&RateLimitError{Path: req.URL.Path, RetryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now())}}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
@@ -37,6 +40,13 @@ func lookup(ctx context.Context, url, token string, result any) error {
 	}
 	return nil
 }
+
+// lookupLimit is lookup's HTTP 429 error: a RateLimitError that keeps
+// lookup's short text, which the dashboard shows in a narrow column.
+type lookupLimit struct{ *RateLimitError }
+
+func (lookupLimit) Error() string   { return "HTTP 429" }
+func (e lookupLimit) Unwrap() error { return e.RateLimitError }
 
 // Username returns the name of the account the session belongs to. Errors
 // never include response bodies.

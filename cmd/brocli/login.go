@@ -38,6 +38,11 @@ const (
 	loginTimeout  = 10 * time.Minute
 )
 
+// After a failed check that is not a 401, the users endpoint is not asked
+// again for loginBackoff, doubling up to loginMaxBackoff, or for Retry-After
+// when that is longer. Tests shorten them.
+var loginBackoff, loginMaxBackoff = 2 * time.Second, time.Minute
+
 type loginArgs struct {
 	dir   string
 	force bool
@@ -139,14 +144,17 @@ func finishLogin(ctx context.Context, target loginTarget, cookies cookieSource, 
 }
 
 // waitForLogin polls cookies until the browser holds a .ROBLOSECURITY cookie
-// for target.cookieDomain that the users endpoint accepts. Errors never
-// contain the cookie value.
+// for target.cookieDomain that the users endpoint accepts. Cookies are read
+// every interval; after a failed check that is not a 401 the endpoint waits
+// out the backoff whatever the cookie. Errors never contain the cookie value.
 func waitForLogin(ctx context.Context, target loginTarget, cookies cookieSource, interval, timeout time.Duration) (string, resolve.User, error) {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	rejected := "" // the last value the users endpoint answered 401 for
+	var backoff time.Duration
+	var next time.Time // no users request before this
 	for {
 		list, err := cookies(ctx)
 		if ctx.Err() != nil {
@@ -156,6 +164,9 @@ func waitForLogin(ctx context.Context, target loginTarget, cookies cookieSource,
 			return "", resolve.User{}, errors.New("the browser was closed before sign-in")
 		}
 		for _, c := range list {
+			if time.Now().Before(next) {
+				break
+			}
 			if c.Name != ".ROBLOSECURITY" || c.Value == "" || c.Value == rejected || !inDomain(c.Domain, target.cookieDomain) {
 				continue
 			}
@@ -165,7 +176,15 @@ func waitForLogin(ctx context.Context, target loginTarget, cookies cookieSource,
 			}
 			if errors.Is(err, resolve.ErrExpired) {
 				rejected = c.Value
+				continue
 			}
+			backoff = min(max(2*backoff, loginBackoff), loginMaxBackoff)
+			wait := backoff
+			var limited *resolve.RateLimitError
+			if errors.As(err, &limited) {
+				wait = max(wait, limited.RetryAfter)
+			}
+			next = time.Now().Add(wait)
 		}
 		select {
 		case <-ctx.Done():

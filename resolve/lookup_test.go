@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAuthenticatedUser(t *testing.T) {
@@ -46,5 +47,20 @@ func TestAuthenticatedUser(t *testing.T) {
 				t.Fatal(user, err)
 			}
 		})
+	}
+}
+
+// A 429 from the users endpoint carries Retry-After the way the request
+// helper's does, and keeps lookup's short error text.
+func TestAuthenticatedUserRateLimit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "7")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+	_, err := AuthenticatedUser(t.Context(), server.URL, "private-token")
+	var limited *RateLimitError
+	if !errors.As(err, &limited) || limited.RetryAfter != 7*time.Second || errors.Is(err, ErrExpired) || err.Error() != "HTTP 429" {
+		t.Fatal(err)
 	}
 }
