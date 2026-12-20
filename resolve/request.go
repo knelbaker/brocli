@@ -81,6 +81,9 @@ func (r *Resolver) request(ctx context.Context, method, endpoint string, payload
 			csrf = res.Header.Get("X-CSRF-Token")
 			continue
 		}
+		if res.StatusCode == http.StatusTooManyRequests {
+			return nil, &RateLimitError{Path: req.URL.Path, RetryAfter: retryAfter(res.Header.Get("Retry-After"), time.Now())}
+		}
 		if res.StatusCode < 200 || res.StatusCode >= 300 {
 			return nil, fmt.Errorf("Roblox returned HTTP %d for %s (check session, account access, and rate limits)", res.StatusCode, req.URL.Path)
 		}

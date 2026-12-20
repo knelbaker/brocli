@@ -22,6 +22,11 @@ import (
 // the session's browser context once one exists, and nil before that.
 type Reporter interface {
 	Status(state string, page context.Context)
+	// End sets a state the page watcher chose, with a reason that a later
+	// Status("Failed") keeps.
+	End(state, reason string, page context.Context)
+	// Presence changes a live session between the live states only.
+	Presence(state string)
 	SetPlace(id, name string)
 	SetAdapter(adapter string)
 	SetName(name string)
@@ -30,11 +35,13 @@ type Reporter interface {
 
 type nopReporter struct{}
 
-func (nopReporter) Status(string, context.Context) {}
-func (nopReporter) SetPlace(string, string)        {}
-func (nopReporter) SetAdapter(string)              {}
-func (nopReporter) SetName(string)                 {}
-func (nopReporter) ScheduleClick(time.Time)        {}
+func (nopReporter) Status(string, context.Context)      {}
+func (nopReporter) End(string, string, context.Context) {}
+func (nopReporter) Presence(string)                     {}
+func (nopReporter) SetPlace(string, string)             {}
+func (nopReporter) SetAdapter(string)                   {}
+func (nopReporter) SetName(string)                      {}
+func (nopReporter) ScheduleClick(time.Time)             {}
 
 // Session is one account's log output and progress reporter. A nil Report
 // means plain log mode: the session also prints details a dashboard would
@@ -64,7 +71,7 @@ type LaunchFunc func(ctx context.Context, token string, s Session, ready func())
 
 // LaunchOne runs launch once a startup slot in starting is free. Each slot is
 // held until launch calls ready or returns. A cancelled session is not an
-// error.
+// error, unless its page reached a sign-in or challenge route.
 func LaunchOne(ctx context.Context, starting chan struct{}, token string, s Session, launch LaunchFunc) error {
 	select {
 	case starting <- struct{}{}:
@@ -79,7 +86,8 @@ func LaunchOne(ctx context.Context, starting chan struct{}, token string, s Sess
 	}
 	s.Progress().Status("Resolving", nil)
 	err := launch(ctx, token, s, ready)
-	if ctx.Err() != nil {
+	// A window that hit sign-in still counts as failed after Ctrl+C.
+	if ctx.Err() != nil && !errors.Is(err, errSignedOut) && !errors.Is(err, errChallenge) {
 		return nil
 	}
 	return err
@@ -126,15 +134,22 @@ func (s Session) Run(parent, ctx context.Context, token, placeID, url string, op
 			return err
 		}
 	}
+	// Anti-idle clicks and presence polls stop when the page leaves the game.
+	active := s.watchPage(ctx)
 	if opts.Headed {
 		s.checkBrowserAccount(ctx)
 		s.watchLaunch(ctx)
 	}
-	load, cancel := context.WithTimeout(ctx, 60*time.Second)
+	load, cancel := context.WithTimeout(active, 60*time.Second)
 	resp, err := chromedp.Run(load, chromedp.NavigateResponse(url))
 	cancel()
 	var loadErr error
+	ended := pageEnded(active)
 	switch {
+	case ended != nil:
+		if !opts.Headed || ended == errTabCrashed {
+			return ended
+		}
 	case errors.Is(err, context.DeadlineExceeded):
 		loadErr = errors.New("Web Play timed out after 60 seconds")
 	case err != nil || resp == nil:
@@ -158,7 +173,7 @@ func (s Session) Run(parent, ctx context.Context, token, placeID, url string, op
 	ready()
 	if loadErr != nil {
 		s.Progress().Status("Load error", ctx)
-	} else {
+	} else if pageEnded(active) == nil {
 		s.Progress().Status("Running", ctx)
 		if opts.Headed && s.Report != nil {
 			go s.readAdapter(ctx)
@@ -169,10 +184,16 @@ func (s Session) Run(parent, ctx context.Context, token, placeID, url string, op
 		}
 		stats.active.Add(1)
 		defer stats.active.Add(-1)
-		go keepGameActive(ctx, s.Progress(), s.clickGame)
+		go keepGameActive(active, s.Progress(), s.clickGame)
+		// Plain log mode has no rows to show presence in.
+		if s.Report != nil {
+			go watchPresence(active, s.Report, token, robloxUserID, robloxPresence)
+		}
 	}
 	s.printDetails(ctx, token, placeID)
-	<-ctx.Done()
+	if err := s.waitPage(ctx, active, opts.Headed); err != nil {
+		return err
+	}
 	if parent.Err() == nil && !opts.Headed {
 		return errors.New("browser closed unexpectedly")
 	}

@@ -37,6 +37,7 @@ type accountRow struct {
 	cancel      context.CancelFunc
 	// actionCancel is set while an action runs on this account.
 	actionCancel context.CancelFunc
+	ended        bool // the session's launch has returned
 }
 
 type accountState struct {
@@ -80,15 +81,48 @@ func (r *accountRow) Status(state string, ctx context.Context) {
 		}
 		state = "Stopped"
 	}
+	// The page watcher's states stay shown until the person stops the row.
+	signedOut := r.data.state == browser.StateSignedOut || r.data.state == browser.StateChallenge
+	if signedOut && state != "Failed" {
+		return
+	}
 	if state == "Failed" {
-		r.data.failure = "Failed while " + strings.ToLower(r.data.state)
-		if r.data.state == "Running" {
-			r.data.failure = "Browser closed unexpectedly"
+		if r.data.failure == "" {
+			r.data.failure = "Failed while " + strings.ToLower(r.data.state)
+			if browser.LiveState(r.data.state) {
+				r.data.failure = "Browser closed unexpectedly"
+			}
+		}
+		if signedOut {
+			state = r.data.state
 		}
 	}
 	r.data.state, r.data.ctx, r.data.pid = state, ctx, 0
 	if ctx != nil {
 		r.data.pid = chromedp.FromContext(ctx).Browser.Process().Pid
+	}
+}
+
+func (r *accountRow) End(state, reason string, ctx context.Context) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.data.state != "Stopping" && r.data.failure == "" {
+		r.data.failure = reason
+	}
+	r.mu.Unlock()
+	r.Status(state, ctx)
+}
+
+func (r *accountRow) Presence(state string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if browser.LiveState(r.data.state) {
+		r.data.state = state
 	}
 }
 
@@ -136,7 +170,7 @@ func (d *Dashboard) snapshot() []accountState {
 	for i, row := range d.rows {
 		row.mu.Lock()
 		states[i] = row.data
-		if row.data.state == "Running" && !row.nextClick.IsZero() {
+		if browser.LiveState(row.data.state) && !row.nextClick.IsZero() {
 			// Round up so the last second stays visible until the attempt.
 			left := max(0, row.nextClick.Sub(now))
 			states[i].clickIn = (left + time.Second - 1).Truncate(time.Second)

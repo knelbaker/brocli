@@ -92,6 +92,8 @@ func (p *filePicker) loadNames() {
 					user := p.cache.resolve(found[0].Token)
 					if user.name != "" {
 						name = user.name
+					} else if expiredLookup(user) {
+						name = "Expired"
 					} else {
 						name = user.problem
 					}
@@ -187,6 +189,8 @@ func (p *filePicker) view(width, height int) string {
 		}
 		if name == "Invalid file" || strings.Contains(name, " ") {
 			fg = gold
+		} else if name == "Expired" && kind == "Account" {
+			fg = coral
 		}
 		s.put(fg, bg, fmt.Sprintf("%-22s", shortLabel(name, 20)))
 		putPath(bright, bg, e.Name())

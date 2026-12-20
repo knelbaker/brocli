@@ -73,7 +73,7 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 		d.sessions.Wait()
 		failed := 0
 		for _, r := range d.snapshot() {
-			if r.state == "Failed" {
+			if browser.FailedState(r.state) {
 				failed++
 			}
 		}
@@ -249,7 +249,7 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 func countRunning(rows []accountState) int {
 	n := 0
 	for _, r := range rows {
-		if r.state == "Running" {
+		if browser.LiveState(r.state) {
 			n++
 		}
 	}

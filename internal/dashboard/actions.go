@@ -53,7 +53,7 @@ func (d *Dashboard) runAction(i int, a actions.Script) bool {
 	d.mu.RUnlock()
 	row.mu.Lock()
 	page := row.data.ctx
-	if row.data.state != "Running" || page == nil || row.actionCancel != nil {
+	if !browser.LiveState(row.data.state) || page == nil || row.actionCancel != nil {
 		row.mu.Unlock()
 		return false
 	}

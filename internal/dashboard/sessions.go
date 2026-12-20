@@ -3,8 +3,12 @@ package dashboard
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
+	"path/filepath"
 	"roblox-cli/internal/accounts"
 	"roblox-cli/internal/browser"
+	"roblox-cli/resolve"
+	"strings"
 )
 
 // Only the input loop starts, stops and imports accounts. Each launch gets
@@ -13,7 +17,7 @@ func (d *Dashboard) start(parent context.Context, i int, launch browser.LaunchFu
 	old := d.rows[i]
 	old.mu.Lock()
 	state := old.data
-	active := old.cancel != nil && state.state != "Stopped" && state.state != "Failed"
+	active := old.cancel != nil && !old.ended && state.state != "Stopped" && state.state != "Failed"
 	old.mu.Unlock()
 	if active || parent.Err() != nil {
 		return false
@@ -34,6 +38,9 @@ func (d *Dashboard) start(parent context.Context, i int, launch browser.LaunchFu
 		} else {
 			row.Status("Stopped", nil)
 		}
+		row.mu.Lock()
+		row.ended = true
+		row.mu.Unlock()
 	})
 	return true
 }
@@ -42,7 +49,7 @@ func (d *Dashboard) stop(i int) {
 	row := d.rows[i]
 	row.mu.Lock()
 	cancel := row.cancel
-	if cancel != nil && row.data.state != "Stopped" && row.data.state != "Failed" {
+	if cancel != nil && !row.ended && row.data.state != "Stopped" && row.data.state != "Failed" {
 		row.data.state = "Stopping"
 	}
 	row.mu.Unlock()
@@ -57,6 +64,22 @@ func (d *Dashboard) spawn(ctx context.Context, path string, launch browser.Launc
 	if err != nil {
 		return 0, 0, err
 	}
+	// Skip group members whose cached lookup says the session expired, and
+	// refuse any other file. Group members are not looked up beforehand, so
+	// only cached results count.
+	var skipped []string
+	kept := found[:0]
+	for _, a := range found {
+		if d.names == nil || !expiredLookup(d.names.current(sha256.Sum256([]byte(a.Token)))) {
+			kept = append(kept, a)
+			continue
+		}
+		if filepath.Ext(path) != ".tokens" {
+			return 0, 0, fmt.Errorf("%s: %w, launch refused", filepath.Base(path), resolve.ErrExpired)
+		}
+		skipped = append(skipped, a.Label())
+	}
+	found = kept
 	byToken := make(map[string]int)
 	for i, a := range d.accounts {
 		byToken[a.Token] = i
@@ -82,6 +105,9 @@ func (d *Dashboard) spawn(ctx context.Context, path string, launch browser.Launc
 			}
 			started++
 		}
+	}
+	if len(skipped) > 0 {
+		return first, started, fmt.Errorf("skipped %d expired: %s", len(skipped), strings.Join(skipped, ", "))
 	}
 	return first, started, nil
 }

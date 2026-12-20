@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"fmt"
+	"roblox-cli/internal/browser"
 	"strconv"
 	"strings"
 	"time"
@@ -63,6 +64,12 @@ func statusStyle(state string) (int, string) {
 	switch state {
 	case "Running":
 		return mint, "●"
+	case browser.StateInGame:
+		return cyan, "▶"
+	case browser.StateNotInGame:
+		return gold, "◇"
+	case browser.StateSignedOut, browser.StateChallenge:
+		return coral, "!"
 	case "Failed", "Load error":
 		return coral, "×"
 	case "Stopped", "Queued":
@@ -161,10 +168,10 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 		if r.pid > 0 {
 			pids[r.pid]++
 		}
-		switch r.state {
-		case "Running":
+		switch {
+		case browser.LiveState(r.state):
 			running++
-		case "Failed", "Load error":
+		case browser.FailedState(r.state), r.state == "Load error":
 			failed++
 		}
 	}
@@ -234,8 +241,8 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 	if showPID {
 		nameWidth -= 9
 	}
-	s.put(muted, base, fmt.Sprintf(" %5s  %-*s  %-12s", "ID", nameWidth, "ACCOUNT", "STATUS"))
-	s.put(muted, base, " ANTI-AFK")
+	s.put(muted, base, fmt.Sprintf(" %5s  %-*s  %-13s", "ID", nameWidth, "ACCOUNT", "STATUS"))
+	s.put(muted, base, "ANTI-AFK")
 	if showPID {
 		s.put(muted, base, "      PID")
 	}
@@ -265,7 +272,7 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 		if r.action != "" {
 			color, icon, state = cyan, "▶", shortLabel(r.action, 10)
 		}
-		s.put(color, bg, fmt.Sprintf("%s %-10s", icon, state))
+		s.put(color, bg, fmt.Sprintf("%s %-11s", icon, state))
 		timer, shade := "–", muted
 		if r.clickIn > 0 {
 			timer = fmt.Sprintf("%02d:%02d", r.clickIn/time.Minute, r.clickIn%time.Minute/time.Second)
@@ -274,7 +281,7 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 				shade = gold
 			}
 		}
-		s.put(shade, bg, fmt.Sprintf(" %8s", timer))
+		s.put(shade, bg, fmt.Sprintf(" %7s", timer))
 		if showPID {
 			s.put(muted, bg, fmt.Sprintf(" %8s", pid))
 		}

@@ -88,7 +88,7 @@ func measure(ctx context.Context, rows []accountState, prev measurements) measur
 		if r.ctx == nil {
 			continue
 		}
-		if r.state == "Running" {
+		if browser.LiveState(r.state) {
 			wg.Go(func() {
 				page := samplePage(r.ctx, prev.pages[r.ctx])
 				mu.Lock()

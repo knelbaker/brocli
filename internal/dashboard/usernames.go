@@ -11,6 +11,11 @@ type usernameResult struct {
 	name, problem string
 }
 
+// expiredLookup reports whether the authenticated-user lookup answered HTTP 401.
+func expiredLookup(result usernameResult) bool {
+	return result.problem == "HTTP 401"
+}
+
 type usernameRequest struct {
 	done   chan struct{}
 	result usernameResult
