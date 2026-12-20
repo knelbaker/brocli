@@ -5,6 +5,7 @@ Open Roblox Web Play in an isolated browser context for each account on Linux.
 ```sh
 brocli [--headed] [--full-speed] [--stats] [--no-tui] [--vip-server-url <url>] <place-id> [file-or-directory]
 brocli [--headed] [--full-speed] [--stats] [--no-tui] --user <user-id> [file-or-directory]
+brocli login [--dir <folder>] [--force] <name>
 ```
 
 Install Chrome or Chromium and run as a regular user. To build from source
@@ -20,6 +21,8 @@ log output. The explicit `--tui` flag still works.
 Save each account's raw `.ROBLOSECURITY` cookie value in its own private
 `.token` file outside the repository. Omit the cookie name and quotes.
 Use accounts you control and treat the files like passwords.
+To have brocli sign in and write the file for you, use
+[`brocli login`](#sign-in-with-brocli-login).
 
 To launch a group, put one `.token` path per line in a `.tokens` file.
 For example, `~/.config/brocli/team.tokens` might contain
@@ -59,6 +62,39 @@ These details do not confirm an in-game join or track teleports.
 Every 15 minutes after a successful page load, each session attempts a left
 click to prevent idle disconnects. It clicks only when the center of the
 Web Play viewport hits a canvas. This can activate in-game controls.
+
+### Sign in with brocli login
+
+```sh
+./brocli login [--dir <folder>] [--force] <name>
+```
+
+This opens a visible Chrome or Chromium window on Roblox's sign-in page.
+It needs a display. On Linux it stops with an error when neither `DISPLAY`
+nor `WAYLAND_DISPLAY` is set. The window uses a fresh temporary profile.
+Sign in as usual. About once a second brocli reads the browser's cookies and checks
+any `.ROBLOSECURITY` cookie against Roblox's authenticated-user endpoint.
+The last value Roblox answered with HTTP 401 is not checked again.
+When Roblox accepts it, brocli saves the token, prints
+`Signed in as <username>. Saved <path>` and closes the window.
+
+The file is `~/.config/brocli/<name>.token`, or `<name>.token` in the
+`--dir` folder. A trailing `.token` on `<name>` is dropped, and the name
+cannot contain a path separator. brocli creates a missing folder with
+mode 0700 and writes the file with mode 0600, through a temporary file in
+the same folder. If the file already exists, brocli stops before opening
+the browser. Without `--force` it also never replaces a file that appears
+while you sign in. Pass `--force` to replace it.
+
+brocli never prints the cookie and never signs the account out. It gives
+up after 10 minutes and saves nothing.
+
+The picker opens the current folder when you give only a place ID, so
+pass the token folder to the launcher:
+
+```sh
+./brocli 123456789 ~/.config/brocli
+```
 
 ## Resource use
 
@@ -100,6 +136,15 @@ files using Roblox's authenticated user endpoint. Successful results
 are cached in memory until you quit. Groups and folders show their names.
 Press `r` to retry unavailable names.
 
+An account whose lookup Roblox answers with HTTP 401 shows **Expired**
+in the picker. Launching it from the picker is refused with
+`session expired, launch refused`, and nothing starts. The check uses
+lookup results already held. Group members are not looked up beforehand.
+A group skips only the members whose lookup has answered 401 and launches
+the rest. The picker stays open and names what it skipped, for example
+`skipped 1 expired: bob.token`.
+Accounts passed on the command line are not checked.
+
 In the picker, use ↑/↓ or `k`/`j` to select a file or folder. Press
 Space to mark accounts or groups, then Enter to launch all marked entries. Enter
 on an unmarked file launches it; Enter on an unmarked folder opens it. Backspace moves
@@ -114,6 +159,7 @@ when it has accounts.
 | `r` | Retry an unresolved username for the selected account without restarting it. |
 | `e` | Open the action menu. Enter runs an action on the selected account; `*` runs it on every running account. |
 | `c` | Cancel the selected account's running action. Held keys are released. |
+| `w` | Watch the selected running session in a browser. Press it on the watched session to stop, or on another running session to switch. See [Watching a session](#watching-a-session). |
 
 ### Actions
 
@@ -202,8 +248,46 @@ It uses the place ID until a name is available. On NVIDIA adapters, terminals
 at least 76 columns wide also show the Linux driver version when available.
 
 Rows show the account filename until the username is available.
-Running means the Web Play page loaded. A successful in-game join is
-not verified. Resource readings refresh about every two seconds.
+Resource readings refresh about every two seconds.
+
+A loaded session shows one of these statuses:
+
+- **Running**: the Web Play page loaded. Presence has not changed the
+  row yet.
+- **In game**: Roblox's presence data says the account is in a game.
+- **Not in game**: presence says it is not, under the rules below.
+- **Signed out**: the tab went to a roblox.com sign-in page.
+- **Challenge**: the tab went to a roblox.com challenge page.
+
+Running, In game and Not in game all count as running in the header and
+for actions, and keep the anti-idle clicks. Signed out and Challenge come
+from the page address, not from presence: the first path segment, after
+an optional locale such as `de` or `en-us`, is `login` or `challenge`, in
+any case. They stop the clicks and presence polls,
+count as failed and stay until you stop the session, also when you
+quit. A headless session also ends. A visible window stays open so you
+can sign in. Plain-log runs watch the page the same way, and a
+`--no-tui --headed` window that reached either page still counts as failed
+in the exit message and exit code after Ctrl+C. A tab crash ends any session as **Failed**, with
+`Tab crashed` in the detail line.
+
+Each dashboard session looks up its user ID with its own cookie. From
+the page load it then sends one presence request a minute with that
+same cookie. A Running row becomes In game when presence reports a game.
+It becomes Not in game when presence has put it in game before and two
+answers in a row say it is not, or when it was never in game and an
+answer 3 minutes or more after the load says it is not. A later in-game
+answer returns the row to In game. Failed requests and rate limits count
+toward neither rule. After an HTTP 429 the wait between requests doubles,
+up to 10 minutes, and is never shorter than the `Retry-After` header. The
+next successful answer resets it to a minute. A failed user ID lookup
+backs off the same way. Plain-log runs have no rows and do not poll.
+
+Whether Web Play sessions appear as in game in Roblox's presence data
+has not yet been checked with a real account. If they do not, rows read
+Not in game from 3 minutes after the load. The `pollPresence` constant in
+`internal/browser/status.go` is the switch. With it set to `false` and brocli
+rebuilt, rows stay Running.
 
 - **ANTI-AFK** counts down in minutes and seconds to each running
   account’s next scheduled click attempt. It turns gold in the final
@@ -218,6 +302,32 @@ not verified. Resource readings refresh about every two seconds.
 - **Host** covers all applications. GPU readings require `nvidia-smi`.
   Missing readings and rates waiting for a second sample show as `n/a`.
 
+### Watching a session
+
+Press `w` on a running session to watch it. The first press starts a
+page on `127.0.0.1` at port 6081, or the next free port up to 6100. The
+dashboard shows `Watching <account> at http://localhost:<port>/`. Open
+that address in a browser on the same machine. The page shows a live
+screencast of the session's tab, at most 960×540. It is view only: it
+has no controls and sends no input to the session.
+
+One session is watched at a time. Press `w` on another running session
+to switch, or on the watched session to stop. A session that is not
+running cannot be watched. When watching stops, ends or switches, the
+page reloads within a few seconds. The footer lists `w watch` when the
+terminal is wide enough to show it next to `q quit`.
+
+A low-power session with the 320×180 viewport changes while watched. Its
+viewport becomes 960×540 and its animation callbacks run at 15 FPS. Both
+return to the low-power settings when watching stops. A session at any
+other viewport, such as one started with `--headed` or `--full-speed`,
+is streamed unchanged. Sessions that are not watched are not touched.
+
+The page answers only requests addressed to `localhost`, `127.0.0.1` or
+`[::1]`. Any other host name, or a request whose `Origin` names another
+host, gets HTTP 403. In the dev container the port is not published to
+the host.
+
 ### Periodic reports
 
 Use `--stats` with a file for plain text reports every 10 seconds.
@@ -226,8 +336,8 @@ Use `--stats` with a file for plain text reports every 10 seconds.
 ./brocli --stats 123456789 ~/.config/brocli/team.tokens
 ```
 
-The report counts loaded sessions and browser instances. A loaded page
-does not confirm an in-game join. CPU and RAM come from Linux /proc.
+The report counts loaded sessions and browser instances. Reports do not
+poll presence, so a loaded page does not confirm an in-game join. CPU and RAM come from Linux /proc.
 GPU utilization and VRAM are reported per device when nvidia-smi is
 available. These measurements include other applications on the host.
 Missing metrics show as n/a.
@@ -276,6 +386,15 @@ Open Chromium from the XFCE applications menu or press Alt+F2 and enter
 Stopping the container ends the session. To use a shell on the same display,
 run `docker compose exec dev bash` from the host. The launcher's `--headed`
 option opens windows there. Headless commands remain available.
+
+To save a token from the container, build the launcher there with
+`go build -o brocli ./cmd/brocli`, then run
+`docker compose exec dev ./brocli login <name>` from the host. The
+sign-in window opens on the noVNC desktop. The default folder lives
+inside the container and goes when it is removed. Pass `--dir` with a
+folder that outlives the container. The compose file mounts only the
+repository and the Go caches, so add a mount for it, and keep it outside
+the checkout.
 
 Alternatively, open this folder in VS Code and select **Dev Containers: Reopen in Container**.
 Both workflows use the same non-root Ubuntu 24.04 service. It stays up after
