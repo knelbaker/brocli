@@ -51,6 +51,32 @@ func Username(ctx context.Context, token string) (string, error) {
 	return user.Name, nil
 }
 
+// UsersAPI is Roblox's users service, the base AuthenticatedUser normally takes.
+const UsersAPI = "https://users.roblox.com"
+
+// ErrExpired means Roblox answered HTTP 401: the cookie is no longer valid.
+var ErrExpired = errors.New("session expired")
+
+// User is the account a session cookie belongs to.
+type User struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// AuthenticatedUser returns the account behind token. base is UsersAPI, or an
+// httptest URL in tests. Errors never contain the token.
+func AuthenticatedUser(ctx context.Context, base, token string) (User, error) {
+	var user User
+	err := lookup(ctx, base+"/v1/users/authenticated", token, &user)
+	if err != nil && err.Error() == "HTTP 401" {
+		return User{}, ErrExpired
+	}
+	if err == nil && (user.ID <= 0 || user.Name == "") {
+		err = errors.New("missing user")
+	}
+	return user, err
+}
+
 // PlaceName returns a place's display name as the given account sees it.
 func PlaceName(ctx context.Context, token, placeID string) (string, error) {
 	if _, err := PlaceURL(placeID); err != nil {

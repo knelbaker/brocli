@@ -106,6 +106,12 @@ func (a Account) Label() string {
 	return filepath.Base(a.Source)
 }
 
+// Read parses raw .ROBLOSECURITY values, one per line, the way Load reads a
+// .token file.
+func Read(r io.Reader) ([]Account, error) {
+	return read(r)
+}
+
 func read(r io.Reader) ([]Account, error) {
 	var accounts []Account
 	scanner := bufio.NewScanner(r)

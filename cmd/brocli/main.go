@@ -28,6 +28,9 @@ func main() {
 }
 
 func run(parent context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "login" {
+		return runLogin(parent, args[1:])
+	}
 	if len(args) == 1 && args[0] == "--check-gpu" {
 		return browser.CheckGPU(parent, false)
 	}
