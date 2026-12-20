@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"roblox-cli/internal/accounts"
@@ -12,9 +14,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/chromedp/chromedp"
 )
 
 func rowState(row *accountRow) string {
@@ -444,3 +449,108 @@ func TestPageEndCancelsAction(t *testing.T) {
 		}
 	}
 }
+
+// Run with BROCLI_TEST_CHROME set to the browser executable. The dashboard's
+// own start path and row run the real browser session, built the way
+// cmd/brocli's newLauncher builds it after resolving the link (that launcher
+// lives in package main and cannot be imported here). A local server stands in
+// for play.roblox.com, which sends the page to the www.roblox.com sign-in
+// route. Chrome resolves every other roblox.com host to nothing and Go's HTTP
+// transport is replaced, so no request leaves the machine.
+func TestSignedOutDashboardBrowser(t *testing.T) {
+	path := os.Getenv("BROCLI_TEST_CHROME")
+	if path == "" {
+		t.Skip("set BROCLI_TEST_CHROME to run browser integration test")
+	}
+	var mu sync.Mutex
+	served := map[string]int{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		served[r.Host+r.URL.Path]++
+		mu.Unlock()
+		if r.Host == "play.roblox.com" {
+			http.Redirect(w, r, "http://www.roblox.com/login", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte("<!doctype html><title>Sign in</title><p>Sign in"))
+	}))
+	defer server.Close()
+	var goRequests atomic.Int32
+	saved := http.DefaultTransport
+	defer func() { http.DefaultTransport = saved }()
+	http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		goRequests.Add(1)
+		return nil, errors.New("blocked in tests")
+	})
+
+	parent, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	addr := server.Listener.Addr().String()
+	rules := "MAP play.roblox.com " + addr + ", MAP www.roblox.com " + addr + ", MAP *.roblox.com ~NOTFOUND, MAP roblox.com ~NOTFOUND"
+	base := append(browser.LowPowerOptions(browser.BaseOptions(false)), chromedp.ExecPath(path), chromedp.Flag("host-resolver-rules", rules))
+	pool := &browser.Pool{Quiet: true}
+	const link = "http://play.roblox.com/games/start?placeId=1"
+	launch := func(ctx context.Context, token string, s browser.Session, ready func()) error {
+		s.Progress().SetPlace("1", "")
+		return s.WithGPUFallback(ctx, false, "swiftshader", func(mode string) error {
+			s.Progress().Status("Starting", nil)
+			window, closeWindow, err := pool.Open(parent, ctx, mode, browser.GraphicsOptions(base, false, mode), true)
+			if err != nil {
+				return err
+			}
+			defer closeWindow()
+			s.Progress().Status("Loading", window)
+			return s.Run(ctx, window, token, "1", link, browser.RunOptions{LowPower: true, AllowSoftware: true}, ready, &pool.Stats)
+		})
+	}
+
+	d := New([]accounts.Account{{Line: 1, Token: "test-token"}})
+	if !d.start(parent, 0, launch) {
+		t.Fatal("start refused")
+	}
+	row := d.rows[0]
+	ended := func() bool {
+		row.mu.Lock()
+		defer row.mu.Unlock()
+		return row.ended
+	}
+	for !ended() {
+		if parent.Err() != nil {
+			t.Fatal("headless session did not end on the sign-in page:", rowState(row))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// Presence polls start at once on a running page; give any a chance.
+	time.Sleep(2 * time.Second)
+	cancel()
+	d.sessions.Wait()
+	states := d.snapshot()
+	if states[0].state != browser.StateSignedOut || states[0].failure != errSignedOut.Error() {
+		t.Fatal(states[0].state, states[0].failure)
+	}
+	failed := 0
+	for _, r := range states {
+		if browser.FailedState(r.state) {
+			failed++
+		}
+	}
+	if failed != 1 {
+		t.Fatal("signed out row not counted as failed at exit")
+	}
+	row.mu.Lock()
+	nextClick := row.nextClick
+	row.mu.Unlock()
+	if !nextClick.IsZero() || states[0].clickIn != 0 {
+		t.Fatal("anti-idle clicks were scheduled for a signed-out session")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if served["play.roblox.com/games/start"] != 1 || served["www.roblox.com/login"] != 1 || goRequests.Load() != 0 {
+		t.Fatalf("served %v, %d requests from brocli's Roblox client", served, goRequests.Load())
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
