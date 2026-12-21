@@ -184,7 +184,7 @@ when it has accounts.
 
 An action is a JavaScript file in `~/.config/brocli/actions/` (or the
 directory given with `--actions DIR`). The file name, without `.js`, is the
-action's name. brocli runs it inside the account's Web Play tab, so it has
+action's name; a file larger than 16 MiB is skipped. brocli runs it inside the account's Web Play tab, so it has
 the DOM, the game `<canvas>`, `requestAnimationFrame`, `setTimeout`,
 `dispatchEvent` and the rest of browser JavaScript. The file is the body of
 an async function, so `await` works at the top level, and the variable

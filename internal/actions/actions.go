@@ -16,8 +16,10 @@ import (
 
 const (
 	// Ext is the file extension of action scripts.
-	Ext     = ".js"
-	maxSize = 1 << 20
+	Ext = ".js"
+	// maxSize is the largest script LoadDir reads. A bundled script (many
+	// source files joined into one action) runs to a few MiB.
+	maxSize = 16 << 20
 )
 
 // Script is an action script's name (its file name without .js) and source.
@@ -50,7 +52,7 @@ func LoadDir(dir string) (list []Script, errs []error) {
 		src, err := io.ReadAll(io.LimitReader(f, maxSize+1))
 		f.Close()
 		if err != nil || len(src) > maxSize {
-			errs = append(errs, fmt.Errorf("%s: cannot read or larger than 1 MiB", name))
+			errs = append(errs, fmt.Errorf("%s: cannot read or larger than %d MiB", name, maxSize>>20))
 			continue
 		}
 		list = append(list, Script{Name: name, Source: strings.TrimPrefix(string(src), "\ufeff")})
