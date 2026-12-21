@@ -399,8 +399,8 @@ func TestLiveStatesDashboard(t *testing.T) {
 		}
 		for _, width := range []int{56, 80} {
 			frame := renderDashboard(rows, measurements{}, 0, width, 16, "")
-			// Running and presence's In game both read "In-game".
-			for _, want := range []string{"3/4 running", "In-game", browser.StateNotInGame, browser.StateSignedOut} {
+			// Running and presence's In game both read "In Game".
+			for _, want := range []string{"3/4 running", "In Game", browser.StateNotInGame, browser.StateSignedOut} {
 				if !strings.Contains(frame, want) {
 					t.Fatalf("missing %q in %s", want, frame)
 				}
@@ -425,11 +425,11 @@ func TestLiveStatesDashboard(t *testing.T) {
 	}
 }
 
-// A signed-out or challenge row without a place reads like a stopped one.
+// The header omits place placeholders for inactive accounts.
 func TestSignedOutHeader(t *testing.T) {
 	for _, state := range []string{browser.StateSignedOut, browser.StateChallenge, "Failed", "Stopped"} {
 		frame := renderDashboard([]accountState{{line: 1, state: state}}, measurements{}, 0, 80, 24, "")
-		if !strings.Contains(frame, "No active place") || strings.Contains(frame, "Resolving place") {
+		if strings.Contains(frame, "No active place") || strings.Contains(frame, "Resolving place") {
 			t.Fatalf("%s: %s", state, frame)
 		}
 	}

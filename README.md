@@ -269,8 +269,8 @@ For the full layout, use a UTF-8 terminal with 256 colors and at least
 left. The bars beside Busy show each page’s activity. Narrower windows
 keep the numeric readings.
 
-The header shows the selected account’s requested place and WebGPU adapter.
-It uses the place ID until a name is available. On NVIDIA adapters, terminals
+The header shows the selected account’s WebGPU adapter.
+On NVIDIA adapters, terminals
 at least 76 columns wide also show the Linux driver version when available.
 
 Rows show the account filename until the username is available.
@@ -289,8 +289,8 @@ Play client writes to the page console:
   means a teleport.
 
 `defaultLoadingScreenRemoved placeId=N` means the game is rendering: the
-session is ready and shows **In-game: N** (Running inside brocli). Its place ID becomes the row's
-place, so the header follows teleports, and a `--user` session shows the
+session is ready and shows **In Game** followed by the place name when
+available. The status follows teleports, and a `--user` session shows the
 place it actually joined. If no lifecycle line arrives within 3 minutes of
 starting, brocli treats the loaded page as ready anyway. Lines logged by a
 Web Worker count too: Chrome forwards them to the page.
@@ -314,8 +314,8 @@ then the message.
 
 A ready session shows one of these statuses:
 
-- **In-game: N**: the game is rendering place N. Rows read this both when
-  the game reported it (Running) and when Roblox's presence data later
+- **In Game: <place name>** appears when
+  the game reports it is ready (Running) or Roblox's presence data later
   confirms the account is in a game (In game); the status column widens to
   fit, taking room from the names and then the activity bar.
 - **Not in game**: presence says it is not, under the rules below.

@@ -118,17 +118,28 @@ func TestDashboardTitle(t *testing.T) {
 		line, _, _ := strings.Cut(frame, "\r\n")
 		return line
 	}
-	for _, want := range []string{"Place 123", "nvidia blackwell", "Driver 620.73.04"} {
+	for _, want := range []string{"nvidia blackwell", "Driver 620.73.04"} {
 		if !strings.Contains(header(0, 80), want) {
 			t.Fatal(header(0, 80))
 		}
 	}
 	d.rows[1].SetPlace("123", "Brookhaven")
-	if !strings.Contains(header(0, 56), "Brookhaven") {
-		t.Fatal(header(0, 56))
+	if strings.Contains(header(0, 56), "123") || strings.Contains(header(1, 56), "Brookhaven") {
+		t.Fatal("place shown in header")
+	}
+	rows := d.snapshot()
+	rows[0].state = "Running"
+	if !strings.Contains(renderDashboard(rows, measurements{}, 0, 80, 24, ""), "In Game: Brookhaven") {
+		t.Fatal("missing place name from another account in the same place")
 	}
 	d.rows[1].SetPlace("456", "Game\033[2J\n"+strings.Repeat("🎮", 40))
 	d.rows[1].SetAdapter("google swiftshader")
+	rows = d.snapshot()
+	rows[1].state = browser.StateInGame
+	frame := renderDashboard(rows, measurements{}, 1, 80, 24, "")
+	if !strings.Contains(frame, "In Game: Game [2J 🎮") || strings.Contains(frame, "\033[2J") || !utf8.ValidString(frame) {
+		t.Fatal(frame)
+	}
 	line := header(1, 56)
 	if !strings.Contains(line, "google swiftshader") || strings.Contains(line, "Driver") || strings.Contains(line, "\033[2J") || strings.Contains(line, "\n") || !utf8.ValidString(line) {
 		t.Fatal(line)
@@ -138,8 +149,8 @@ func TestDashboardTitle(t *testing.T) {
 func TestInGameLabel(t *testing.T) {
 	strip := regexp.MustCompile("\033\\[[0-9;]*[mHJK]")
 	rows := []accountState{
-		{line: 1, pid: 1, name: "Alice", state: "Running", placeID: "5208655184", ctx: t.Context()},
-		{line: 2, pid: 1, name: "Bob", state: browser.StateInGame, placeID: "3016661674"},
+		{line: 1, pid: 1, name: "Alice", state: "Running", placeID: "5208655184", placeName: "Sky Park", ctx: t.Context()},
+		{line: 2, pid: 1, name: "Bob", state: browser.StateInGame, placeID: "3016661674", placeName: "Moon Base"},
 		{line: 3, name: "Carol", state: "Running"},
 		{line: 4, name: "Dan", state: browser.StateTeleporting},
 	}
@@ -147,13 +158,16 @@ func TestInGameLabel(t *testing.T) {
 		w, h := size[0], size[1]
 		frame := strip.ReplaceAllString(renderDashboard(rows, measurements{}, 0, w, h, ""), "")
 		lines := strings.Split(frame, "\r\n")
+		if strings.Contains(lines[0], "Sky Park") || strings.Contains(frame, "5208655184") || strings.Contains(frame, "3016661674") {
+			t.Fatalf("%v: unexpected place in header or numeric place ID in frame: %s", size, frame)
+		}
 		for _, line := range lines[:h-1] {
 			if utf8.RuneCountInString(line) != w-1 {
 				t.Fatalf("%v: line width %d: %q", size, utf8.RuneCountInString(line), line)
 			}
 		}
 		if w >= 80 {
-			for _, want := range []string{"In-game: 5208655184", "In-game: 3016661674", "In-game ", "Teleporting"} {
+			for _, want := range []string{"In Game: Sky Park", "In Game: Moon Base", "In Game ", "Teleporting"} {
 				if !strings.Contains(frame, want) {
 					t.Fatalf("%v: missing %q in\n%s", size, want, frame)
 				}

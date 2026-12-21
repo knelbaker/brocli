@@ -60,16 +60,18 @@ func (s *screen) end(bg int) {
 	s.lines++
 }
 
-// stateLabel is the status shown for a row. A ready session ("Running", or
-// "In game" once presence confirms it) reads "In-game: <place ID>".
-func stateLabel(r accountState) string {
-	if r.state == "Running" || r.state == browser.StateInGame {
-		if r.placeID != "" {
-			return "In-game: " + r.placeID
-		}
-		return "In-game"
+func stateLabel(r accountState, places map[string]string) string {
+	if r.state != "Running" && r.state != browser.StateInGame {
+		return r.state
 	}
-	return r.state
+	name := r.placeName
+	if name == "" {
+		name = places[r.placeID]
+	}
+	if name == "" {
+		return "In Game"
+	}
+	return "In Game: " + name
 }
 
 func statusStyle(state string) (int, string) {
@@ -117,7 +119,8 @@ func shortLabel(name string, limit int) string {
 func headerText(text string, limit int) (string, int) {
 	var b strings.Builder
 	extra := 0
-	for _, c := range text {
+	for i, c := range text {
+		last := i+utf8.RuneLen(c) >= len(text)
 		if !unicode.IsPrint(c) {
 			c = ' '
 		}
@@ -125,7 +128,7 @@ func headerText(text string, limit int) (string, int) {
 		if c > 126 {
 			cells = 2
 		}
-		if cells > limit {
+		if cells > limit || (cells == limit && !last) {
 			b.WriteRune('…')
 			break
 		}
@@ -136,33 +139,14 @@ func headerText(text string, limit int) (string, int) {
 	return b.String(), extra
 }
 
-func (s *screen) title(rows []accountState, selected int, driver string) {
-	r := rows[selected]
-	place := r.placeName
-	if place == "" && r.placeID != "" {
-		place = "Place " + r.placeID
-		for _, other := range rows {
-			if other.placeID == r.placeID && other.placeName != "" {
-				place = other.placeName
-				break
-			}
-		}
-	}
-	if place == "" {
-		place = "Resolving place..."
-		if r.state == "Stopped" || browser.FailedState(r.state) {
-			place = "No active place"
-		}
-	}
+func (s *screen) title(r accountState, driver string) {
 	adapter, adapterExtra := headerText(available(r.adapter), 22)
 	if s.width >= 75 && driver != "" && strings.HasPrefix(strings.ToLower(adapter), "nvidia") {
 		adapter += "  ·  Driver " + driver
 	}
 	s.put(base, cyan, " ▰ BROCLI ")
 	label := "  GPU  " + adapter + " "
-	name, extra := headerText(place, s.width-s.col-utf8.RuneCountInString(label)-adapterExtra-3)
-	s.put(bright, base, "  "+name)
-	s.col += extra + adapterExtra
+	s.col += adapterExtra
 	s.put(lilac, base, fmt.Sprintf("%*s", s.width-s.col, label))
 	s.end(base)
 }
@@ -176,7 +160,11 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 	}
 	running, failed := 0, 0
 	pids := map[int]int{}
+	places := map[string]string{}
 	for _, r := range rows {
+		if r.placeID != "" && r.placeName != "" {
+			places[r.placeID] = r.placeName
+		}
 		if r.pid > 0 {
 			pids[r.pid]++
 		}
@@ -194,7 +182,7 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 	}
 	roomy := height >= 16
 	wide := width >= 76
-	s.title(rows, selected, m.nvidiaDriver)
+	s.title(rows[selected], m.nvidiaDriver)
 	if wide {
 		s.put(lilac, base, "  SESSIONS ")
 	}
@@ -253,11 +241,12 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 	if showPID {
 		nameWidth -= 9
 	}
-	// The status column grows to fit labels such as "In-game: 5208655184",
+	// The status column grows to fit place names,
 	// taking the room from the account names, which keep at least 8 columns.
 	stateWidth := 11
 	for _, r := range rows {
-		stateWidth = max(stateWidth, len(stateLabel(r)))
+		label, extra := headerText(stateLabel(r, places), s.width)
+		stateWidth = max(stateWidth, utf8.RuneCountInString(label)+extra)
 	}
 	extra := stateWidth - 11
 	fromNames := min(extra, max(0, nameWidth-8))
@@ -292,11 +281,13 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 		s.put(muted, bg, fmt.Sprintf("%5d  ", r.line))
 		s.put(bright, bg, fmt.Sprintf("%-*s  ", nameWidth, accountLabel(r, nameWidth)))
 		color, icon := statusStyle(r.state)
-		state := shortLabel(stateLabel(r), stateWidth)
+		state := stateLabel(r, places)
 		if r.action != "" {
 			color, icon, state = cyan, "▶", shortLabel(r.action, stateWidth-1)
 		}
-		s.put(color, bg, fmt.Sprintf("%s %-*s", icon, stateWidth, state))
+		state, extra := headerText(state, stateWidth)
+		s.put(color, bg, fmt.Sprintf("%s %-*s", icon, stateWidth-extra, state))
+		s.col += extra
 		timer, shade := "–", muted
 		if r.clickIn > 0 {
 			timer = fmt.Sprintf("%02d:%02d", r.clickIn/time.Minute, r.clickIn%time.Minute/time.Second)
@@ -344,7 +335,9 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 			s.put(lilac, panel, fmt.Sprintf("   shared by %d", pids[r.pid]))
 		}
 	} else {
-		s.put(bright, panel, " "+stateLabel(r))
+		label, extra := headerText(stateLabel(r, places), s.width-s.col-1)
+		s.put(bright, panel, " "+label)
+		s.col += extra
 	}
 	s.end(panel)
 	s.put(cyan, base, fmt.Sprintf(" %d/%d   j/k", selected+1, len(rows)))
