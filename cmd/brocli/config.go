@@ -16,13 +16,14 @@ type launchConfig struct {
 	byUser       bool
 	printURL     bool
 	actionsDir   string
+	logsDir      string
 	id           string
 	vipServerURL string
 	tokenFile    string
 }
 
 func parseArgs(args []string) (launchConfig, error) {
-	const usage = "usage: brocli [--headed] [--full-speed] [--stats] [--no-tui] [--actions <dir>] [--vip-server-url <url>] <place-id> [file-or-directory]\n       brocli [--headed] [--full-speed] [--stats] [--no-tui] [--actions <dir>] --user <user-id> [file-or-directory]\n       brocli --print-url [--vip-server-url <url>] <place-id> <file>\n       brocli --print-url --user <user-id> <file>\n       brocli login [--dir <folder>] [--force] <name>\n       choose .token or .tokens files interactively by default. --no-tui and --stats require a file"
+	const usage = "usage: brocli [--headed] [--full-speed] [--stats] [--no-tui] [--actions <dir>] [--logs <dir>] [--vip-server-url <url>] <place-id> [file-or-directory]\n       brocli [--headed] [--full-speed] [--stats] [--no-tui] [--actions <dir>] [--logs <dir>] --user <user-id> [file-or-directory]\n       brocli --print-url [--vip-server-url <url>] <place-id> <file>\n       brocli --print-url --user <user-id> <file>\n       brocli login [--dir <folder>] [--force] <name>\n       choose .token or .tokens files interactively by default. --no-tui and --stats require a file"
 	flags := flag.NewFlagSet("brocli", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	headed := flags.Bool("headed", false, "open a visible browser")
@@ -33,6 +34,7 @@ func parseArgs(args []string) (launchConfig, error) {
 	byUser := flags.Bool("user", false, "follow a player into their server")
 	printURL := flags.Bool("print-url", false, "print each account's Web Play URL and exit")
 	actionsDir := flags.String("actions", actions.DefaultDir(), "directory of .js action scripts for the dashboard")
+	logsDir := flags.String("logs", "logs", `directory for each account's browser console log ("" to turn off)`)
 	vipServerURL := flags.String("vip-server-url", "", "VIP server invite URL")
 	if err := flags.Parse(args); err != nil {
 		return launchConfig{}, errors.New(usage)
@@ -68,6 +70,7 @@ func parseArgs(args []string) (launchConfig, error) {
 		byUser:       *byUser,
 		printURL:     *printURL,
 		actionsDir:   *actionsDir,
+		logsDir:      *logsDir,
 		id:           args[0],
 		vipServerURL: *vipServerURL,
 		tokenFile:    args[1],

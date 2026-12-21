@@ -269,17 +269,55 @@ at least 76 columns wide also show the Linux driver version when available.
 Rows show the account filename until the username is available.
 Resource readings refresh about every two seconds.
 
-A loaded session shows one of these statuses:
+While the game loads, a session follows the `[LIFECYCLE]` lines the Web
+Play client writes to the page console:
 
-- **Running**: the Web Play page loaded. Presence has not changed the
-  row yet.
-- **In game**: Roblox's presence data says the account is in a game.
+- **Loading**: the browser is opening and Web Play is starting. No
+  lifecycle line has arrived yet.
+- **Joining**: `ugcGameLuaWillStart` before the first join. Game scripts
+  are starting.
+- **Joined**: `joinGameSucceeded`. The first join worked; the loading
+  screen is still up. Roblox prints this once per session.
+- **Teleporting**: `ugcGameLuaWillStart` after the first join, which
+  means a teleport.
+
+`defaultLoadingScreenRemoved placeId=N` means the game is rendering: the
+session is ready and shows **In-game: N** (Running inside brocli). Its place ID becomes the row's
+place, so the header follows teleports, and a `--user` session shows the
+place it actually joined. If no lifecycle line arrives within 3 minutes of
+starting, brocli treats the loaded page as ready anyway. Lines logged by a
+Web Worker count too: Chrome forwards them to the page.
+
+### Console logs
+
+Every console message brocli receives from an account's tab is appended to
+`logs/<account>.log` in the directory you run brocli from (`--logs DIR`
+changes the directory, `--logs ""` turns it off; `logs/` is in
+`.gitignore`). That covers `console.*` calls from the page, uncaught
+exceptions, and browser log entries such as network errors and worker
+output. Each session starts with a `=== session started` header, and each
+line reads:
+
+```
+2026-12-20 22:29:01.866 info     [worker worker.js]   [LIFECYCLE] ugcGameLuaWillStart
+```
+
+time, level, source (`page`, `page network`, `worker <file>` and so on),
+then the message.
+
+A ready session shows one of these statuses:
+
+- **In-game: N**: the game is rendering place N. Rows read this both when
+  the game reported it (Running) and when Roblox's presence data later
+  confirms the account is in a game (In game); the status column widens to
+  fit, taking room from the names and then the activity bar.
 - **Not in game**: presence says it is not, under the rules below.
 - **Signed out**: the tab went to a roblox.com sign-in page.
 - **Challenge**: the tab went to a roblox.com challenge page.
 
 Running, In game and Not in game all count as running in the header and
-for actions, and keep the anti-idle clicks. Signed out and Challenge come
+for actions, and keep the anti-idle clicks. A teleport moves the row to
+Teleporting and then Running; the next presence answer restores In game. Signed out and Challenge come
 from the page address, not from presence: the first path segment, after
 an optional locale such as `de` or `en-us`, is `login` or `challenge`, in
 any case. They stop the clicks, the presence polls and any running

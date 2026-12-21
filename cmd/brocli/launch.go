@@ -7,6 +7,9 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
+	"time"
 
 	"roblox-cli/internal/accounts"
 	"roblox-cli/internal/browser"
@@ -36,6 +39,15 @@ func newLauncher(parent context.Context, cfg launchConfig, pool *browser.Pool, s
 			s.Progress().SetPlace("", "Following user "+cfg.id)
 		} else {
 			s.Progress().SetPlace(placeID, "")
+		}
+		if cfg.logsDir != "" {
+			f, err := openConsoleLog(cfg.logsDir, s.Name, placeID)
+			if err != nil {
+				s.Err.Println("brocli: console log:", err)
+			} else {
+				defer f.Close()
+				s.Console = f
+			}
 		}
 		return s.WithGPUFallback(ctx, cfg.headed, backend, func(mode string) error {
 			s.Progress().Status("Starting", nil)
@@ -67,7 +79,10 @@ func launchAll(ctx context.Context, list []accounts.Account, launch browser.Laun
 			if len(list) > 1 {
 				prefix = fmt.Sprintf("[line %d] ", a.Line)
 			}
-			s := browser.Session{Out: log.New(os.Stdout, prefix, 0), Err: log.New(os.Stderr, prefix, 0)}
+			s := browser.Session{Out: log.New(os.Stdout, prefix, 0), Err: log.New(os.Stderr, prefix, 0), Name: a.Label()}
+			if s.Name == "" {
+				s.Name = fmt.Sprintf("line-%d", a.Line)
+			}
 			err := browser.LaunchOne(ctx, starting, a.Token, s, launch)
 			if err != nil {
 				s.Err.Println("brocli:", err)
@@ -126,4 +141,35 @@ func printURLs(ctx context.Context, list []accounts.Account, cfg launchConfig) e
 		return fmt.Errorf("%d of %d lookups failed", failed, len(list))
 	}
 	return nil
+}
+
+// openConsoleLog opens dir/<name>.log for appending and writes a header for
+// this session. name is the account file's name; its extension and any
+// characters unsafe in a file name are dropped.
+func openConsoleLog(dir, name, placeID string) (*os.File, error) {
+	base := strings.TrimSuffix(name, filepath.Ext(name))
+	base = strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
+			return r
+		}
+		return '_'
+	}, base)
+	base = strings.TrimLeft(base, ".")
+	if base == "" {
+		base = "account"
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("cannot create %s", dir)
+	}
+	path := filepath.Join(dir, base+".log")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("cannot open %s", path)
+	}
+	destination := "place " + placeID
+	if placeID == "" {
+		destination = "no place ID (following a user or VIP link)"
+	}
+	fmt.Fprintf(f, "\n=== session started %s, %s\n", time.Now().Format("2006-01-02 15:04:05"), destination)
+	return f, nil
 }

@@ -134,3 +134,33 @@ func TestDashboardTitle(t *testing.T) {
 		t.Fatal(line)
 	}
 }
+
+func TestInGameLabel(t *testing.T) {
+	strip := regexp.MustCompile("\033\\[[0-9;]*[mHJK]")
+	rows := []accountState{
+		{line: 1, pid: 1, name: "Alice", state: "Running", placeID: "5208655184", ctx: t.Context()},
+		{line: 2, pid: 1, name: "Bob", state: browser.StateInGame, placeID: "3016661674"},
+		{line: 3, name: "Carol", state: "Running"},
+		{line: 4, name: "Dan", state: browser.StateTeleporting},
+	}
+	for _, size := range [][2]int{{56, 10}, {80, 24}, {140, 40}} {
+		w, h := size[0], size[1]
+		frame := strip.ReplaceAllString(renderDashboard(rows, measurements{}, 0, w, h, ""), "")
+		lines := strings.Split(frame, "\r\n")
+		for _, line := range lines[:h-1] {
+			if utf8.RuneCountInString(line) != w-1 {
+				t.Fatalf("%v: line width %d: %q", size, utf8.RuneCountInString(line), line)
+			}
+		}
+		if w >= 80 {
+			for _, want := range []string{"In-game: 5208655184", "In-game: 3016661674", "In-game ", "Teleporting"} {
+				if !strings.Contains(frame, want) {
+					t.Fatalf("%v: missing %q in\n%s", size, want, frame)
+				}
+			}
+			if strings.Contains(frame, "Running") {
+				t.Fatalf("%v: still shows Running:\n%s", size, frame)
+			}
+		}
+	}
+}

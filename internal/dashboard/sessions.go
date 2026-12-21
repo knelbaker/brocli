@@ -33,7 +33,12 @@ func (d *Dashboard) start(parent context.Context, i int, launch browser.LaunchFu
 	}
 	d.sessions.Go(func() {
 		defer cancel()
-		if err := browser.LaunchOne(ctx, d.starting, token, browser.Quiet(row), launch); err != nil {
+		s := browser.Quiet(row)
+		s.Name = d.accounts[i].Label()
+		if s.Name == "" {
+			s.Name = fmt.Sprintf("line-%d", d.accounts[i].Line)
+		}
+		if err := browser.LaunchOne(ctx, d.starting, token, s, launch); err != nil {
 			row.Status("Failed", nil)
 		} else {
 			row.Status("Stopped", nil)

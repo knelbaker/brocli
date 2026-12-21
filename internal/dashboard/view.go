@@ -60,6 +60,18 @@ func (s *screen) end(bg int) {
 	s.lines++
 }
 
+// stateLabel is the status shown for a row. A ready session ("Running", or
+// "In game" once presence confirms it) reads "In-game: <place ID>".
+func stateLabel(r accountState) string {
+	if r.state == "Running" || r.state == browser.StateInGame {
+		if r.placeID != "" {
+			return "In-game: " + r.placeID
+		}
+		return "In-game"
+	}
+	return r.state
+}
+
 func statusStyle(state string) (int, string) {
 	switch state {
 	case "Running":
@@ -241,7 +253,19 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 	if showPID {
 		nameWidth -= 9
 	}
-	s.put(muted, base, fmt.Sprintf(" %5s  %-*s  %-13s", "ID", nameWidth, "ACCOUNT", "STATUS"))
+	// The status column grows to fit labels such as "In-game: 5208655184",
+	// taking the room from the account names, which keep at least 8 columns.
+	stateWidth := 11
+	for _, r := range rows {
+		stateWidth = max(stateWidth, len(stateLabel(r)))
+	}
+	extra := stateWidth - 11
+	fromNames := min(extra, max(0, nameWidth-8))
+	fromBar := min(extra-fromNames, bar)
+	nameWidth -= fromNames
+	bar -= fromBar
+	stateWidth = 11 + fromNames + fromBar
+	s.put(muted, base, fmt.Sprintf(" %5s  %-*s  %-*s", "ID", nameWidth, "ACCOUNT", stateWidth+2, "STATUS"))
 	s.put(muted, base, "ANTI-AFK")
 	if showPID {
 		s.put(muted, base, "      PID")
@@ -268,11 +292,11 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 		s.put(muted, bg, fmt.Sprintf("%5d  ", r.line))
 		s.put(bright, bg, fmt.Sprintf("%-*s  ", nameWidth, accountLabel(r, nameWidth)))
 		color, icon := statusStyle(r.state)
-		state := r.state
+		state := shortLabel(stateLabel(r), stateWidth)
 		if r.action != "" {
-			color, icon, state = cyan, "▶", shortLabel(r.action, 10)
+			color, icon, state = cyan, "▶", shortLabel(r.action, stateWidth-1)
 		}
-		s.put(color, bg, fmt.Sprintf("%s %-11s", icon, state))
+		s.put(color, bg, fmt.Sprintf("%s %-*s", icon, stateWidth, state))
 		timer, shade := "–", muted
 		if r.clickIn > 0 {
 			timer = fmt.Sprintf("%02d:%02d", r.clickIn/time.Minute, r.clickIn%time.Minute/time.Second)
@@ -320,7 +344,7 @@ func renderDashboard(rows []accountState, m measurements, selected, width, heigh
 			s.put(lilac, panel, fmt.Sprintf("   shared by %d", pids[r.pid]))
 		}
 	} else {
-		s.put(bright, panel, " "+r.state)
+		s.put(bright, panel, " "+stateLabel(r))
 	}
 	s.end(panel)
 	s.put(cyan, base, fmt.Sprintf(" %d/%d   j/k", selected+1, len(rows)))

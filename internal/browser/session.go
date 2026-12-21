@@ -49,6 +49,11 @@ func (nopReporter) ScheduleClick(time.Time)             {}
 type Session struct {
 	Out, Err *log.Logger
 	Report   Reporter
+	// Name identifies the account, for its console log file.
+	Name string
+	// Console, if set, receives every console message from the tab and its
+	// workers. Writes are serialized within a session.
+	Console io.Writer
 }
 
 // Quiet returns a session that discards its logs and reports to r.
@@ -140,6 +145,24 @@ func (s Session) Run(parent, ctx context.Context, token, placeID, url string, op
 		s.checkBrowserAccount(ctx)
 		s.watchLaunch(ctx)
 	}
+	// Lifecycle lines can start soon after the page loads, so listen first.
+	// The row stays "Loading" until they say the game is rendering.
+	lifecycleLines := make(chan string, 64)
+	var consoleMu sync.Mutex
+	go watchConsole(active, func(l consoleLine) {
+		if s.Console != nil {
+			consoleMu.Lock()
+			writeConsole(s.Console, l)
+			consoleMu.Unlock()
+		}
+		if isLifecycle(l.text) {
+			select {
+			case lifecycleLines <- l.text:
+			default: // the watcher is far behind; drop rather than block
+			}
+		}
+	})
+	go s.watchLifecycle(active, ctx, lifecycleLines, token, placeID)
 	load, cancel := context.WithTimeout(active, 60*time.Second)
 	resp, err := chromedp.Run(load, chromedp.NavigateResponse(url))
 	cancel()
@@ -174,7 +197,6 @@ func (s Session) Run(parent, ctx context.Context, token, placeID, url string, op
 	if loadErr != nil {
 		s.Progress().Status("Load error", ctx)
 	} else if pageEnded(active) == nil {
-		s.Progress().Status("Running", ctx)
 		if opts.Headed && s.Report != nil {
 			go s.readAdapter(ctx)
 		}

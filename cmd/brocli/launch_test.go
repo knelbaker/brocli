@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"roblox-cli/internal/accounts"
 	"roblox-cli/internal/browser"
+	"strings"
 	"testing"
 	"testing/synctest"
 )
@@ -62,4 +65,34 @@ func TestStartupSlots(t *testing.T) {
 			t.Fatalf("started %d, err = %v", len(started), err)
 		}
 	})
+}
+
+func TestOpenConsoleLog(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "logs")
+	for _, tc := range []struct{ name, place, file, header string }{
+		{"guildlights.token", "3016661674", "guildlights.log", "place 3016661674"},
+		{"../we ird/name.token", "", "_we_ird_name.log", "no place ID"},
+		{"", "1", "account.log", "place 1"},
+	} {
+		f, err := openConsoleLog(dir, tc.name, tc.place)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.WriteString("line\n")
+		f.Close()
+		data, err := os.ReadFile(filepath.Join(dir, tc.file))
+		if err != nil {
+			t.Fatalf("%q: %v", tc.name, err)
+		}
+		if !strings.Contains(string(data), "=== session started") || !strings.Contains(string(data), tc.header) {
+			t.Errorf("%q: header missing in %q", tc.name, data)
+		}
+	}
+	// A second session appends to the same account's file.
+	f, _ := openConsoleLog(dir, "guildlights.token", "2")
+	f.Close()
+	data, _ := os.ReadFile(filepath.Join(dir, "guildlights.log"))
+	if strings.Count(string(data), "=== session started") != 2 {
+		t.Fatalf("not appended: %q", data)
+	}
 }

@@ -6,3 +6,4 @@ token.txt
 /token
 
 *.tokens
+/logs/

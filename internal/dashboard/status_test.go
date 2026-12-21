@@ -399,7 +399,8 @@ func TestLiveStatesDashboard(t *testing.T) {
 		}
 		for _, width := range []int{56, 80} {
 			frame := renderDashboard(rows, measurements{}, 0, width, 16, "")
-			for _, want := range []string{"3/4 running", browser.StateInGame, browser.StateNotInGame, browser.StateSignedOut} {
+			// Running and presence's In game both read "In-game".
+			for _, want := range []string{"3/4 running", "In-game", browser.StateNotInGame, browser.StateSignedOut} {
 				if !strings.Contains(frame, want) {
 					t.Fatalf("missing %q in %s", want, frame)
 				}
