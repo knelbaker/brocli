@@ -17,12 +17,13 @@ import (
 // Dashboard tracks one row per account. Only its input loop starts, stops
 // and imports accounts.
 type Dashboard struct {
-	mu       sync.RWMutex // protects the row list while the sampler reads it
-	rows     []*accountRow
-	accounts []accounts.Account
-	starting chan struct{}
-	sessions sync.WaitGroup
-	names    *usernameCache
+	mu                  sync.RWMutex // protects the row list while the sampler reads it
+	rows                []*accountRow
+	accounts            []accounts.Account
+	DestinationLauncher func(bool, string) browser.LaunchFunc
+	starting            chan struct{}
+	sessions            sync.WaitGroup
+	names               *usernameCache
 
 	// ActionsDir holds the .js action scripts the action menu offers.
 	ActionsDir    string
@@ -30,6 +31,7 @@ type Dashboard struct {
 }
 
 type accountRow struct {
+	launch      browser.LaunchFunc // reuse this destination on restart
 	mu          sync.Mutex
 	data        accountState
 	nextClick   time.Time

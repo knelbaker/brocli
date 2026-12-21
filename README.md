@@ -3,6 +3,7 @@
 Open Roblox Web Play in an isolated browser context for each account on Linux.
 
 ```sh
+brocli
 brocli [--headed] [--full-speed] [--stats] [--no-tui] [--vip-server-url <url>] <place-id> [file-or-directory]
 brocli [--headed] [--full-speed] [--stats] [--no-tui] --user <user-id> [file-or-directory]
 brocli login [--dir <folder>] [--force] <name>
@@ -10,6 +11,12 @@ brocli login [--dir <folder>] [--force] <name>
 
 Install Chrome or Chromium and run as a regular user. To build from source
 with Go 1.25 or later, run `go build -o brocli ./cmd/brocli`.
+
+Run `brocli` to choose accounts, then use ←/→ or Tab to select **Place ID**,
+**Player ID**, or **Username**. Type the ID or exact Roblox username (not a
+display name) and press Enter to launch. Open the picker again with `a` to send
+other accounts to another destination. Restarting a session with `s` uses its
+chosen destination.
 
 The dashboard opens by default. With just a destination, choose accounts
 from the current directory. Pass a directory to browse it, or pass a file

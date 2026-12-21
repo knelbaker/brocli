@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"roblox-cli/internal/browser"
+	"roblox-cli/resolve"
 	"slices"
 	"strings"
 	"syscall"
@@ -107,15 +108,60 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 	}()
 	var m measurements
 	var menu *actionMenu
+	var destination *destinationPrompt
 	var last []accountState
 	lastSelected := -1
 	lastNotice := ""
 	selected := 0
+	spawn := func(files []string, launchChoice browser.LaunchFunc) {
+		startedTotal := 0
+		var spawnErr error
+		for _, file := range files {
+			first, started, err := d.spawn(ctx, file, launchChoice)
+			if err != nil {
+				spawnErr = err
+			}
+			if started > 0 && startedTotal == 0 {
+				selected = first
+			}
+			startedTotal += started
+		}
+		if spawnErr != nil {
+			picker.message = spawnErr.Error()
+		} else {
+			noticeUntil = time.Now().Add(2 * time.Second)
+			notice = fmt.Sprintf("Launching %d session(s)", startedTotal)
+			if startedTotal == 0 {
+				notice = "Already active"
+			}
+			picking = false
+		}
+	}
+	type lookupResult struct {
+		id  string
+		err error
+	}
+	var pending chan lookupResult
+	var cancelLookup context.CancelFunc
 	var keys [32]byte
 	for {
+		ready := pending
+		if destination != nil && destination.escape != 0 {
+			ready = nil
+		}
 		select {
 		case <-ctx.Done():
 			return finish()
+		case result := <-ready:
+			cancelLookup()
+			pending = nil
+			lastSelected = -1
+			if result.err != nil {
+				destination.message = result.err.Error()
+			} else {
+				spawn(destination.files, d.DestinationLauncher(true, result.id))
+				destination = nil
+			}
 		case <-resize:
 			lastSelected = -1
 			width, height = terminalSize()
@@ -130,7 +176,7 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 		for len(picker.results) > 0 {
 			result := <-picker.results
 			picker.names[result.index] = result.name
-			if picking {
+			if picking && destination == nil {
 				lastSelected = -1
 			}
 		}
@@ -144,7 +190,9 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 			shown = watch.notice()
 		}
 		if selected != lastSelected || shown != lastNotice || !slices.Equal(rows, last) {
-			if picking {
+			if destination != nil {
+				fmt.Print(destination.view(width, height))
+			} else if picking {
 				fmt.Print(picker.view(width, height))
 			} else if menu != nil {
 				fmt.Print(menu.view(rows[selected], countRunning(rows), width, height))
@@ -159,40 +207,67 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 			finish()
 			return err
 		}
+		if n == 0 && destination != nil && destination.escape != 0 {
+			if destination.escape == 27 {
+				if pending != nil {
+					cancelLookup()
+					pending = nil
+				}
+				destination = nil
+				lastSelected = -1
+			} else {
+				destination.escape = 0
+			}
+		}
 		for i, key := range keys[:n] {
-			if key == 'q' || key == 3 {
+			if key == 3 || (key == 'q' && destination == nil) {
 				return finish()
 			}
 			if picking {
 				lastSelected = -1
-				if key == 27 && i == n-1 && len(d.rows) > 0 {
-					picking = false
-					continue
-				}
-				if files := picker.key(key); len(files) > 0 {
-					startedTotal := 0
-					var spawnErr error
-					for _, file := range files {
-						first, started, err := d.spawn(ctx, file, launch)
-						if err != nil {
-							spawnErr = err
-							continue
+				var files []string
+				launchChoice := launch
+				if destination != nil {
+					if pending != nil {
+						if key == 27 {
+							destination.escape = 27
+						} else if destination.escape == 27 && (key == '[' || key == 'O') {
+							destination.escape = key
+						} else {
+							destination.escape = 0
 						}
-						if started > 0 && startedTotal == 0 {
-							selected = first
-						}
-						startedTotal += started
+						continue
 					}
-					if spawnErr != nil {
-						picker.message = spawnErr.Error()
-					} else {
-						noticeUntil = time.Now().Add(2 * time.Second)
-						notice = fmt.Sprintf("Launching %d session(s)", startedTotal)
-						if startedTotal == 0 {
-							notice = "Already active"
-						}
+					if !destination.key(key) {
+						continue
+					}
+					if destination.mode == usernameMode {
+						lookupCtx, stop := context.WithCancel(ctx)
+						cancelLookup = stop
+						pending = make(chan lookupResult, 1)
+						destination.message = "Looking up " + destination.username + "..."
+						go func(name string, out chan<- lookupResult) {
+							id, err := resolve.PlayerID(lookupCtx, name)
+							out <- lookupResult{id, err}
+						}(destination.username, pending)
+						continue
+					}
+					files = destination.files
+					launchChoice = d.DestinationLauncher(destination.mode == playerMode, destination.id)
+					destination = nil
+				} else {
+					if key == 27 && i == n-1 && len(d.rows) > 0 {
 						picking = false
+						continue
 					}
+					files = picker.key(key)
+					if len(files) > 0 && d.DestinationLauncher != nil {
+						destination = &destinationPrompt{files: files}
+						continue
+					}
+				}
+				if len(files) > 0 {
+					spawn(files, launchChoice)
 				}
 				continue
 			}
@@ -235,7 +310,7 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 			case 'x':
 				d.stop(selected)
 			case 's':
-				d.start(ctx, selected, launch)
+				d.start(ctx, selected, d.rows[selected].launch)
 			case 'w':
 				if selected < len(rows) {
 					r := rows[selected]

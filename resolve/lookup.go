@@ -1,12 +1,15 @@
 package resolve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -24,6 +27,31 @@ func lookup(ctx context.Context, url, token string, result any) error {
 		return errors.New("invalid request")
 	}
 	req.AddCookie(&http.Cookie{Name: ".ROBLOSECURITY", Value: token})
+	return lookupRequest(req, result)
+}
+
+// PlayerID looks up an exact username without sending an account cookie.
+func PlayerID(ctx context.Context, name string) (string, error) {
+	body, err := json.Marshal(map[string]any{"usernames": []string{name}, "excludeBannedUsers": true})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, UsersAPI+"/v1/usernames/users", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	var result struct{ Data []User }
+	if err := lookupRequest(req, &result); err != nil {
+		return "", fmt.Errorf("Username lookup failed: %w", err)
+	}
+	if len(result.Data) != 1 || result.Data[0].ID <= 0 || !strings.EqualFold(result.Data[0].Name, name) {
+		return "", errors.New("Username not found. Check the account name.")
+	}
+	return strconv.FormatInt(result.Data[0].ID, 10), nil
+}
+
+func lookupRequest(req *http.Request, result any) error {
 	resp, err := detailsClient.Do(req)
 	if err != nil {
 		return errors.New("request failed")

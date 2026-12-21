@@ -23,8 +23,9 @@ func (d *Dashboard) start(parent context.Context, i int, launch browser.LaunchFu
 		return false
 	}
 	ctx, cancel := context.WithCancel(parent)
-	token := d.accounts[i].Token
-	row := &accountRow{usernameKey: sha256.Sum256([]byte(token)), cancel: cancel, data: accountState{line: state.line, name: state.name, state: "Queued"}}
+	account := d.accounts[i]
+	token := account.Token
+	row := &accountRow{launch: launch, usernameKey: sha256.Sum256([]byte(token)), cancel: cancel, data: accountState{line: state.line, name: state.name, state: "Queued"}}
 	d.mu.Lock()
 	d.rows[i] = row
 	d.mu.Unlock()
@@ -34,9 +35,9 @@ func (d *Dashboard) start(parent context.Context, i int, launch browser.LaunchFu
 	d.sessions.Go(func() {
 		defer cancel()
 		s := browser.Quiet(row)
-		s.Name = d.accounts[i].Label()
+		s.Name = account.Label()
 		if s.Name == "" {
-			s.Name = fmt.Sprintf("line-%d", d.accounts[i].Line)
+			s.Name = fmt.Sprintf("line-%d", account.Line)
 		}
 		if err := browser.LaunchOne(ctx, d.starting, token, s, launch); err != nil {
 			row.Status("Failed", nil)

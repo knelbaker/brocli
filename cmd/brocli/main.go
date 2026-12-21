@@ -67,6 +67,13 @@ func run(parent context.Context, args []string) error {
 	if cfg.tui {
 		d := dashboard.New(list)
 		d.ActionsDir = cfg.actionsDir
+		if cfg.id == "" {
+			d.DestinationLauncher = func(byUser bool, id string) browser.LaunchFunc {
+				choice := cfg
+				choice.byUser, choice.id, choice.vipServerURL = byUser, id, ""
+				return newLauncher(parent, choice, pool, cfg.lowPower)
+			}
+		}
 		return d.Run(parent, directory, launch)
 	}
 	fmt.Printf("Starting %d session(s). Press Ctrl+C to close all.\n", len(list))

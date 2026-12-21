@@ -42,6 +42,9 @@ func TestTUIFlags(t *testing.T) {
 }
 
 func TestDefaultDashboard(t *testing.T) {
+	if cfg, err := parseArgs(nil); err != nil || !cfg.tui || cfg.id != "" || cfg.tokenFile == "" {
+		t.Fatalf("bare brocli: %+v, %v", cfg, err)
+	}
 	for _, args := range [][]string{{"123"}, {"--user", "123"}, {"123", "demo.token"}, {"--tui", "123", "demo.tokens"}, {"--stats", "--tui", "123", "demo.tokens"}} {
 		cfg, err := parseArgs(args)
 		if err != nil || !cfg.tui || cfg.tokenFile == "" {

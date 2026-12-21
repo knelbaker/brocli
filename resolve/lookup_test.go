@@ -3,6 +3,7 @@ package resolve
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -62,5 +63,26 @@ func TestAuthenticatedUserRateLimit(t *testing.T) {
 	var limited *RateLimitError
 	if !errors.As(err, &limited) || limited.RetryAfter != 7*time.Second || errors.Is(err, ErrExpired) || err.Error() != "HTTP 429" {
 		t.Fatal(err)
+	}
+}
+
+func TestPlayerID(t *testing.T) {
+	old := detailsClient.Transport
+	defer func() { detailsClient.Transport = old }()
+	for _, tc := range []struct{ body, want string }{
+		{`{"data":[{"name":"Alice","id":9876543210}]}`, "9876543210"},
+		{`{"data":[]}`, ""},
+		{`{"data":[{"name":"Bob","displayName":"Alice","id":123}]}`, ""},
+	} {
+		detailsClient.Transport = mockTransport(func(r *http.Request) (*http.Response, error) {
+			body, _ := io.ReadAll(r.Body)
+			if r.Method != "POST" || r.URL.String() != UsersAPI+"/v1/usernames/users" || r.Header.Get("Cookie") != "" || !strings.Contains(string(body), `"usernames":["alice"]`) {
+				t.Fatal("unexpected username request")
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+		})
+		if got, err := PlayerID(t.Context(), "alice"); got != tc.want || (err != nil) != (tc.want == "") {
+			t.Fatal(got, err)
+		}
 	}
 }

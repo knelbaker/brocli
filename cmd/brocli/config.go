@@ -4,6 +4,8 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"os"
+	"path/filepath"
 	"roblox-cli/internal/actions"
 	"roblox-cli/resolve"
 )
@@ -23,7 +25,7 @@ type launchConfig struct {
 }
 
 func parseArgs(args []string) (launchConfig, error) {
-	const usage = "usage: brocli [--headed] [--full-speed] [--stats] [--no-tui] [--actions <dir>] [--logs <dir>] [--vip-server-url <url>] <place-id> [file-or-directory]\n       brocli [--headed] [--full-speed] [--stats] [--no-tui] [--actions <dir>] [--logs <dir>] --user <user-id> [file-or-directory]\n       brocli --print-url [--vip-server-url <url>] <place-id> <file>\n       brocli --print-url --user <user-id> <file>\n       brocli login [--dir <folder>] [--force] <name>\n       choose .token or .tokens files interactively by default. --no-tui and --stats require a file"
+	const usage = "usage: brocli\n       brocli [--headed] [--full-speed] [--stats] [--no-tui] [--actions <dir>] [--logs <dir>] [--vip-server-url <url>] <place-id> [file-or-directory]\n       brocli [--headed] [--full-speed] [--stats] [--no-tui] [--actions <dir>] [--logs <dir>] --user <user-id> [file-or-directory]\n       brocli --print-url [--vip-server-url <url>] <place-id> <file>\n       brocli --print-url --user <user-id> <file>\n       brocli login [--dir <folder>] [--force] <name>\n       choose .token or .tokens files interactively by default. --no-tui and --stats require a file"
 	flags := flag.NewFlagSet("brocli", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	headed := flags.Bool("headed", false, "open a visible browser")
@@ -53,6 +55,17 @@ func parseArgs(args []string) (launchConfig, error) {
 	}
 	interactive := *tui && !*noTUI && (!*stats || explicitTUI) && !*printURL
 	args = flags.Args()
+	prompt := interactive && len(args) == 0 && !*byUser && !vipSet
+	if prompt {
+		dir := "."
+		if root, err := os.UserHomeDir(); err == nil {
+			candidate := filepath.Join(root, ".config", "brocli")
+			if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+				dir = candidate
+			}
+		}
+		args = []string{"", dir}
+	}
 	if interactive && len(args) == 1 {
 		args = append(args, ".")
 	}
@@ -75,7 +88,7 @@ func parseArgs(args []string) (launchConfig, error) {
 		vipServerURL: *vipServerURL,
 		tokenFile:    args[1],
 	}
-	if !cfg.byUser {
+	if !cfg.byUser && !prompt {
 		if _, err := resolve.PlaceURL(cfg.id); err != nil {
 			return launchConfig{}, err
 		}
