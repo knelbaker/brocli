@@ -25,7 +25,7 @@ type launchConfig struct {
 }
 
 func parseArgs(args []string) (launchConfig, error) {
-	const usage = "usage: brocli\n       brocli [--headed] [--full-speed] [--stats] [--no-tui] [--actions <dir>] [--logs <dir>] [--vip-server-url <url>] <place-id> [file-or-directory]\n       brocli [--headed] [--full-speed] [--stats] [--no-tui] [--actions <dir>] [--logs <dir>] --user <user-id> [file-or-directory]\n       brocli --print-url [--vip-server-url <url>] <place-id> <file>\n       brocli --print-url --user <user-id> <file>\n       brocli login [--dir <folder>] [--force] <name>\n       choose .token or .tokens files interactively by default. --no-tui and --stats require a file"
+	const usage = "usage: brocli\n       brocli [--headed] [--full-speed] [--stats] [--no-tui] [--actions <dir>] [--logs <dir>] [--vip-server-url <url>] <place-id> [file-or-directory]\n       brocli [--headed] [--full-speed] [--stats] [--no-tui] [--actions <dir>] [--logs <dir>] --user <user-id> [file-or-directory]\n       brocli --print-url [--vip-server-url <url>] <place-id> <file>\n       brocli --print-url --user <user-id> <file>\n       brocli --favorite <place-id>\n       brocli login [--dir <folder>] [--force] <name>\n       choose .token or .tokens files interactively by default. --no-tui and --stats require a file"
 	flags := flag.NewFlagSet("brocli", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	headed := flags.Bool("headed", false, "open a visible browser")

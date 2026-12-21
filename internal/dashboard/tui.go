@@ -173,6 +173,11 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 			notice = ""
 			lastSelected = -1
 		}
+		for destination != nil && len(destination.results) > 0 {
+			result := <-destination.results
+			destination.names[result.index] = result.name
+			lastSelected = -1
+		}
 		for len(picker.results) > 0 {
 			result := <-picker.results
 			picker.names[result.index] = result.name
@@ -213,6 +218,7 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 					cancelLookup()
 					pending = nil
 				}
+				destination.stopNames()
 				destination = nil
 				lastSelected = -1
 			} else {
@@ -252,6 +258,7 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 						}(destination.username, pending)
 						continue
 					}
+					destination.stopNames()
 					files = destination.files
 					launchChoice = d.DestinationLauncher(destination.mode == playerMode, destination.id)
 					destination = nil
@@ -262,7 +269,7 @@ func (d *Dashboard) Run(parent context.Context, path string, launch browser.Laun
 					}
 					files = picker.key(key)
 					if len(files) > 0 && d.DestinationLauncher != nil {
-						destination = &destinationPrompt{files: files}
+						destination = newDestinationPrompt(ctx, files, resolve.PlaceName)
 						continue
 					}
 				}

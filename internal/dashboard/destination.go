@@ -1,25 +1,47 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
+	"roblox-cli/internal/accounts"
+	"roblox-cli/internal/favorites"
 	"roblox-cli/resolve"
 	"strconv"
 )
 
 const (
-	placeMode = iota
-	playerMode
+	favoriteMode = iota
 	usernameMode
+	placeMode
+	playerMode
 	modeCount
 )
 
-var modes = [modeCount]string{"Place ID", "Player ID", "Username"}
+var modes = [modeCount]struct{ tab, field, hint string }{
+	favoriteMode: {"Favorite games", "", " ↑/↓ select a game"},
+	usernameMode: {"Join by username", "Username", " Use the Roblox username, not the display name"},
+	placeMode:    {"Join by place ID", "Place ID", " Join a game by its place ID"},
+	playerMode:   {"Join by user ID", "User ID", " Join the game a player is in"},
+}
 
 type destinationPrompt struct {
+	ctx                   context.Context
+	lookup                func(context.Context, string, string) (string, error)
 	files                 []string
+	places                []string
+	names                 []string
+	results               chan pickerName
+	cancel                context.CancelFunc
+	selected              int
 	mode                  int
 	id, username, message string
 	escape                byte
+}
+
+func newDestinationPrompt(ctx context.Context, files []string, lookup func(context.Context, string, string) (string, error)) *destinationPrompt {
+	p := &destinationPrompt{ctx: ctx, files: files, lookup: lookup}
+	p.move(0)
+	return p
 }
 
 func (p *destinationPrompt) input() *string {
@@ -30,8 +52,55 @@ func (p *destinationPrompt) input() *string {
 }
 
 func (p *destinationPrompt) move(delta int) {
+	p.stopNames()
 	p.mode = (p.mode + delta + modeCount) % modeCount
 	p.message = ""
+	if p.mode == favoriteMode {
+		var err error
+		p.places, err = favorites.Load()
+		p.selected = 0
+		p.names = make([]string, len(p.places))
+		if err != nil {
+			p.message = "Cannot load favorites: " + err.Error()
+		} else {
+			p.lookupNames(p.ctx, p.lookup)
+		}
+	}
+}
+
+func (p *destinationPrompt) stopNames() {
+	if p.cancel != nil {
+		p.cancel()
+		p.cancel = nil
+		p.results = nil
+	}
+}
+
+func (p *destinationPrompt) lookupNames(parent context.Context, lookup func(context.Context, string, string) (string, error)) {
+	if len(p.files) == 0 || len(p.places) == 0 {
+		return
+	}
+	ctx, cancel := context.WithCancel(parent)
+	p.cancel = cancel
+	results := make(chan pickerName, len(p.places))
+	p.results = results
+	ids, file := p.places, p.files[0]
+	go func() {
+		list, err := accounts.Load(file)
+		for i, id := range ids {
+			if ctx.Err() != nil {
+				return
+			}
+			name := ""
+			if err == nil && len(list) > 0 {
+				name, _ = lookup(ctx, list[0].Token, id)
+			}
+			if name == "" {
+				name = "Name unavailable"
+			}
+			results <- pickerName{i, name}
+		}
+	}()
 }
 
 // Arrow keys arrive as ESC [ C/D or ESC O C/D, sometimes across reads.
@@ -44,11 +113,26 @@ func (p *destinationPrompt) key(key byte) bool {
 			p.escape = key
 		} else if prefix != 27 {
 			switch key {
+			case 'A', 'B':
+				if p.mode == favoriteMode {
+					if key == 'A' {
+						p.selected = max(0, p.selected-1)
+					} else if p.selected+1 < len(p.places) {
+						p.selected++
+					}
+				}
 			case 'C':
 				p.move(1)
 			case 'D':
 				p.move(-1)
 			}
+		}
+		return false
+	}
+	if p.mode == favoriteMode && key != 27 && key != '\t' {
+		if (key == '\r' || key == '\n') && len(p.places) > 0 {
+			p.id = p.places[p.selected]
+			return true
 		}
 		return false
 	}
@@ -65,7 +149,7 @@ func (p *destinationPrompt) key(key byte) bool {
 			}
 		case playerMode:
 			if n, err := strconv.ParseUint(p.id, 10, 64); err != nil || n == 0 {
-				p.message = "Player ID must be a positive decimal number"
+				p.message = "User ID must be a positive decimal number"
 				return false
 			}
 		default:
@@ -103,7 +187,11 @@ func (p *destinationPrompt) view(width, height int) string {
 	s.end(panel)
 	s.put(muted, base, "   SEND ACCOUNTS TO")
 	s.end(base)
-	for i, label := range modes {
+	for i, mode := range modes {
+		label := mode.tab
+		if s.col > 0 && s.col+len(label)+4 > s.width {
+			s.end(base)
+		}
 		if i == p.mode {
 			s.put(bright, highlight, " ● "+label+" ")
 		} else {
@@ -111,9 +199,33 @@ func (p *destinationPrompt) view(width, height int) string {
 		}
 	}
 	s.end(base)
-	hint := [modeCount]string{" Join a game by its place ID", " Join the game a player is in", " Use the Roblox username, not the display name"}[p.mode]
-	s.put(bright, base, "   Enter "+modes[p.mode]+": "+*p.input()+"_")
-	s.end(base)
+	hint := modes[p.mode].hint
+	if p.mode == favoriteMode {
+		count := max(1, height-s.lines-4)
+		first := max(0, min(p.selected-count/2, len(p.places)-count))
+		if len(p.places) == 0 && p.message == "" {
+			s.put(muted, base, "   No favorite games yet")
+			s.end(base)
+			hint = " Save with brocli --favorite <place-id>"
+		}
+		for i := first; i < min(first+count, len(p.places)); i++ {
+			label := p.names[i]
+			if label == "" {
+				label = "Loading..."
+			}
+			label, extra := headerText(label, max(0, s.width-3))
+			if i == p.selected {
+				s.put(bright, highlight, " › "+label)
+			} else {
+				s.put(muted, base, "   "+label)
+			}
+			s.col += extra
+			s.end(base)
+		}
+	} else {
+		s.put(bright, base, "   Enter "+modes[p.mode].field+": "+*p.input()+"_")
+		s.end(base)
+	}
 	for s.lines < height-4 {
 		s.end(base)
 	}

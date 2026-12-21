@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -59,5 +61,24 @@ func TestDefaultDashboard(t *testing.T) {
 		if _, err := parseArgs([]string{flag, "123"}); err == nil {
 			t.Fatal("missing file accepted")
 		}
+	}
+}
+
+func TestFavoriteCommand(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, args := range [][]string{{}, {"0"}, {"abc"}, {"123", "extra"}} {
+		if err := run(t.Context(), append([]string{"--favorite"}, args...)); err == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
+	for _, id := range []string{"123", "456", "00123"} {
+		if err := run(t.Context(), []string{"--favorite", id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".config", "brocli", "favorites.txt"))
+	if err != nil || string(data) != "123\n456\n" {
+		t.Fatalf("favorites = %q, %v", data, err)
 	}
 }

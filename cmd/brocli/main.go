@@ -15,6 +15,7 @@ import (
 	"roblox-cli/internal/accounts"
 	"roblox-cli/internal/browser"
 	"roblox-cli/internal/dashboard"
+	"roblox-cli/internal/favorites"
 )
 
 func main() {
@@ -28,6 +29,21 @@ func main() {
 }
 
 func run(parent context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "--favorite" {
+		if len(args) != 2 {
+			return errors.New("usage: brocli --favorite <place-id>")
+		}
+		added, err := favorites.Add(args[1])
+		if err != nil {
+			return err
+		}
+		if added {
+			fmt.Println("Saved favorite place", args[1])
+		} else {
+			fmt.Println("Already a favorite:", args[1])
+		}
+		return nil
+	}
 	if len(args) > 0 && args[0] == "login" {
 		return runLogin(parent, args[1:])
 	}
