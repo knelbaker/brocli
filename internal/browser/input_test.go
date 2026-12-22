@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -103,6 +104,21 @@ log(canvas instanceof HTMLCanvasElement, canvas.width, canvas === document.query
 		t.Fatalf("script leaked into the page: %s", v)
 	}
 
+	// log() keeps a line of 20,000 characters whole and cuts a longer one.
+	for n, want := range map[int]int{20000: 20000, 20001: 20000, 500: 500} {
+		mu.Lock()
+		logs = nil
+		mu.Unlock()
+		if err := run(fmt.Sprintf(`log("x".repeat(%d))`, n)); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		if len(logs) != 1 || len(logs[0]) != want {
+			t.Errorf("log of %d characters: got %d lines, want one of %d", n, len(logs), want)
+		}
+		mu.Unlock()
+	}
+
 	for src, want := range map[string]string{
 		"\n\nthrow new Error('boom')": "Error: boom at test.js:3",
 		"press('nope')":               "unknown key",
@@ -178,5 +194,60 @@ func TestScreenshotWebGPU(t *testing.T) {
 	}
 	if got := <-lines; got != "0 255 0 255" {
 		t.Fatalf("WebGPU pixel %q, want green", got)
+	}
+}
+
+// The action log gets the start line, every log line and how the action
+// ended, each stamped with the UTC time of day.
+func TestLogAction(t *testing.T) {
+	stamp := `\d\d:\d\d:\d\d\.\d\d\d `
+	for _, tc := range []struct {
+		name string
+		err  error
+		end  string
+	}{
+		{"clean", nil, "== action end: <nil>"},
+		{"error", errors.New("Error: boom at farm.js:3"), "== action end: Error: boom at farm.js:3"},
+		{"cancel", context.Canceled, "== action end: context canceled"},
+	} {
+		var b strings.Builder
+		var got []string
+		before := time.Now().UTC()
+		logf, end := LogAction(&b, "farm", func(s string) { got = append(got, s) })
+		logf("round 1")
+		logf("two\nlines")
+		end(tc.err)
+		want := `^` + stamp + `== action farm start\n` + stamp + `round 1\n` + stamp + "two\nlines\n" + stamp + regexp.QuoteMeta(tc.end) + `\n$`
+		if !regexp.MustCompile(want).MatchString(b.String()) {
+			t.Errorf("%s: got %q", tc.name, b.String())
+		}
+		if strings.Join(got, "|") != "round 1|two\nlines" {
+			t.Errorf("%s: lines not passed on: %q", tc.name, got)
+		}
+		if h := b.String()[:2]; h != before.Format("15") && h != time.Now().UTC().Format("15") {
+			t.Errorf("%s: time %s is not UTC", tc.name, b.String()[:12])
+		}
+	}
+}
+
+// Actions on accounts that share a log file never split each other's lines.
+func TestLogActionConcurrent(t *testing.T) {
+	var b strings.Builder
+	var w sync.WaitGroup
+	line := strings.Repeat("x", 20000)
+	for range 8 {
+		w.Go(func() {
+			logf, end := LogAction(&b, "farm", func(string) {})
+			for range 20 {
+				logf(line)
+			}
+			end(nil)
+		})
+	}
+	w.Wait()
+	for _, l := range strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n") {
+		if text := l[13:]; text != line && text != "== action farm start" && text != "== action end: <nil>" {
+			t.Fatalf("broken line %.40q", l)
+		}
 	}
 }

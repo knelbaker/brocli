@@ -228,6 +228,11 @@ line reads:
 time, level, source (`page`, `page network`, `worker <file>` and so on),
 then the message.
 
+Actions run from the dashboard are logged beside it in
+`logs/<account>.action.log`: a `== action <name> start` line, every `log()`
+line (up to 20,000 characters each), and `== action end: <nil>` or the error,
+each after the UTC time (`22:29:01.866`).
+
 A ready session shows one of these statuses:
 
 - **In Game: <place name>** appears when

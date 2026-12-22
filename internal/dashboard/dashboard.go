@@ -5,6 +5,7 @@ package dashboard
 import (
 	"context"
 	"fmt"
+	"io"
 	"roblox-cli/internal/accounts"
 	"roblox-cli/internal/browser"
 	"strings"
@@ -28,6 +29,9 @@ type Dashboard struct {
 	// ActionsDir holds the .js action scripts the action menu offers.
 	ActionsDir    string
 	actionResults chan actionResult
+	// ActionLog, if set, opens the action log of the account whose console
+	// log is named after name.
+	ActionLog func(name string) (io.WriteCloser, error)
 }
 
 type accountRow struct {

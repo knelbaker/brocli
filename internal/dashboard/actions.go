@@ -49,7 +49,7 @@ type actionResult struct {
 // running or are already performing an action.
 func (d *Dashboard) runAction(i int, a actions.Script) bool {
 	d.mu.RLock()
-	row := d.rows[i]
+	row, account := d.rows[i], d.accounts[i]
 	d.mu.RUnlock()
 	row.mu.Lock()
 	page := row.data.ctx
@@ -63,11 +63,24 @@ func (d *Dashboard) runAction(i int, a actions.Script) bool {
 	line := row.data.line
 	row.mu.Unlock()
 	go func() {
-		err := browser.Perform(ctx, a, func(line string) {
+		logf := func(line string) {
 			row.mu.Lock()
 			row.data.actionLog = line
 			row.mu.Unlock()
-		})
+		}
+		end := func(error) {}
+		if d.ActionLog != nil {
+			name := account.Label()
+			if name == "" {
+				name = fmt.Sprintf("line-%d", account.Line)
+			}
+			if f, err := d.ActionLog(name); err == nil {
+				defer f.Close()
+				logf, end = browser.LogAction(f, a.Name, logf)
+			}
+		}
+		err := browser.Perform(ctx, a, logf)
+		end(err)
 		cancel()
 		row.mu.Lock()
 		row.actionCancel, row.data.action, row.data.actionLog = nil, "", ""

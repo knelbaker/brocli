@@ -96,3 +96,40 @@ func TestOpenConsoleLog(t *testing.T) {
 		t.Fatalf("not appended: %q", data)
 	}
 }
+
+// Each account's action log sits beside its console log, only when --logs
+// names a directory.
+func TestActionLog(t *testing.T) {
+	if actionLog("") != nil {
+		t.Fatal(`--logs "" should turn the action log off`)
+	}
+	dir := filepath.Join(t.TempDir(), "logs")
+	for _, tc := range []struct{ name, file string }{
+		{"guildlights.token", "guildlights.action.log"},
+		{"../we ird/name.token", "_we_ird_name.action.log"},
+		{"", "account.action.log"},
+	} {
+		for range 2 {
+			f, err := actionLog(dir)(tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.Write([]byte("line\n"))
+			f.Close()
+		}
+		path := filepath.Join(dir, tc.file)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.name, err)
+		}
+		if string(data) != "line\nline\n" {
+			t.Errorf("%q: not appended: %q", tc.name, data)
+		}
+		if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+			t.Errorf("%q: mode %v", tc.name, info.Mode())
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 3 {
+		t.Fatalf("wrote %d files, want 3", len(entries))
+	}
+}

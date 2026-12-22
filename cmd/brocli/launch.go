@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/url"
 	"os"
@@ -147,6 +148,29 @@ func printURLs(ctx context.Context, list []accounts.Account, cfg launchConfig) e
 // this session. name is the account file's name; its extension and any
 // characters unsafe in a file name are dropped.
 func openConsoleLog(dir, name, placeID string) (*os.File, error) {
+	f, err := openLog(dir, name, ".log")
+	if err != nil {
+		return nil, err
+	}
+	destination := "place " + placeID
+	if placeID == "" {
+		destination = "no place ID (following a user or VIP link)"
+	}
+	fmt.Fprintf(f, "\n=== session started %s, %s\n", time.Now().Format("2006-01-02 15:04:05"), destination)
+	return f, nil
+}
+
+// actionLog returns the dashboard's opener for dir/<name>.action.log, beside
+// the account's console log, or nil when dir is "".
+func actionLog(dir string) func(string) (io.WriteCloser, error) {
+	if dir == "" {
+		return nil
+	}
+	return func(name string) (io.WriteCloser, error) { return openLog(dir, name, ".action.log") }
+}
+
+// openLog opens dir/<name><ext> for appending, named as openConsoleLog says.
+func openLog(dir, name, ext string) (*os.File, error) {
 	base := strings.TrimSuffix(name, filepath.Ext(name))
 	base = strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
@@ -161,15 +185,10 @@ func openConsoleLog(dir, name, placeID string) (*os.File, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("cannot create %s", dir)
 	}
-	path := filepath.Join(dir, base+".log")
+	path := filepath.Join(dir, base+ext)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("cannot open %s", path)
 	}
-	destination := "place " + placeID
-	if placeID == "" {
-		destination = "no place ID (following a user or VIP link)"
-	}
-	fmt.Fprintf(f, "\n=== session started %s, %s\n", time.Now().Format("2006-01-02 15:04:05"), destination)
 	return f, nil
 }

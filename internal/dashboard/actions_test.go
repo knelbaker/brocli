@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/chromedp/chromedp"
 
@@ -72,6 +73,17 @@ func TestActionStatus(t *testing.T) {
 		if !strings.Contains(frame, want) {
 			t.Fatalf("missing %q in %s", want, frame)
 		}
+	}
+	// A long log line is shortened to fit the row.
+	d.rows[0].data.actionLog = strings.Repeat("y", 20000)
+	frame = regexp.MustCompile("\033\\[[0-9;]*[A-Za-z]").ReplaceAllString(renderDashboard(d.snapshot(), measurements{}, 0, 80, 24, ""), "")
+	for _, l := range strings.Split(frame, "\r\n") {
+		if utf8.RuneCountInString(l) > 80 {
+			t.Fatalf("row wider than the screen: %.100q", l)
+		}
+	}
+	if !strings.Contains(frame, "yyy…") || !strings.Contains(frame, "c cancel") {
+		t.Fatalf("long log line not shortened: %s", frame)
 	}
 	for err, want := range map[error]string{
 		nil:                     "line 4: farm done",

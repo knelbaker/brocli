@@ -83,6 +83,7 @@ func run(parent context.Context, args []string) error {
 	if cfg.tui {
 		d := dashboard.New(list)
 		d.ActionsDir = cfg.actionsDir
+		d.ActionLog = actionLog(cfg.logsDir)
 		if cfg.id == "" {
 			d.DestinationLauncher = func(byUser bool, id string) browser.LaunchFunc {
 				choice := cfg

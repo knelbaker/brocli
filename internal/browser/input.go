@@ -5,9 +5,11 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -37,6 +39,26 @@ var worlds atomic.Int64
 // pending waits reject and held keys are released.
 func Perform(ctx context.Context, s actions.Script, logf func(string)) error {
 	return perform(ctx, s, logf, webPlayOrigin)
+}
+
+// actionLogMu keeps the lines of actions that share a log file whole.
+var actionLogMu sync.Mutex
+
+// LogAction writes the start of action name to w and returns logf extended
+// to write each line to w too, and a function that writes how the action
+// ended. Each record starts with the UTC time.
+func LogAction(w io.Writer, name string, logf func(string)) (func(string), func(error)) {
+	write := func(text string) {
+		actionLogMu.Lock()
+		defer actionLogMu.Unlock()
+		fmt.Fprintf(w, "%s %s\n", time.Now().UTC().Format("15:04:05.000"), text)
+	}
+	write("== action " + name + " start")
+	lines := func(line string) {
+		write(line)
+		logf(line)
+	}
+	return lines, func(err error) { write(fmt.Sprintf("== action end: %v", err)) }
 }
 
 func perform(ctx context.Context, s actions.Script, logf func(string), origin string) error {

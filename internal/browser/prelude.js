@@ -128,7 +128,7 @@
 
   function log(...values) {
     const text = values.map((v) => typeof v === "string" ? v : JSON.stringify(v) ?? String(v)).join(" ");
-    try { globalThis[__LOG__](text.slice(0, 500)); } catch {}
+    try { globalThis[__LOG__](text.slice(0, 20000)); } catch {}
   }
 
   function release() {
