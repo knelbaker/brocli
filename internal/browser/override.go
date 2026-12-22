@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
@@ -79,6 +81,18 @@ func playtestResponseHeaders(reqHeaders network.Headers) []*fetch.HeaderEntry {
 	)
 }
 
+// interceptionStays reports whether request interception stays on after the
+// playtest answer has been served. By default it is switched off again: while
+// the Fetch domain is enabled every request of the tab goes through DevTools'
+// interception code in the browser process, and when Chrome's check there
+// trips ("Received bad user message: DevTools: Duplicate request ID") the
+// browser ends its network service, which disconnects the game. Set
+// BROCLI_KEEP_INTERCEPTION=1 to keep it on for the whole session as before.
+func interceptionStays(getenv func(string) string) bool {
+	v := getenv("BROCLI_KEEP_INTERCEPTION")
+	return v != "" && v != "0"
+}
+
 func (s Session) enablePlaytestOverride(ctx context.Context, placeID string) error {
 	pattern, err := playtestAccessURLPattern(placeID)
 	if err != nil {
@@ -109,6 +123,19 @@ func (s Session) enablePlaytestOverride(ctx context.Context, placeID string) err
 				})
 				if err == nil {
 					s.Out.Printf("Overrode playtest access for place %s.\n", placeID)
+					if !interceptionStays(os.Getenv) {
+						// The page asks once per load. Disabling also lets any
+						// other paused request go on.
+						if _, err := chromedp.Call(callCtx, fetch.Disable, cdp.Empty{}); err != nil {
+							if ctx.Err() == nil {
+								s.Err.Printf("Could not switch request interception off: %v\n", err)
+							}
+						} else {
+							s.Out.Println("Request interception is off again.")
+							cancel()
+							return
+						}
+					}
 				} else if ctx.Err() == nil {
 					s.Err.Printf("Could not override playtest access for place %s: %v\n", placeID, err)
 				}

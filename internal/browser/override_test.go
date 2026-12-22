@@ -77,3 +77,17 @@ func TestPlaytestResponseHeaders(t *testing.T) {
 		t.Fatalf("missing Content-Type header: %v", otherHeaders)
 	}
 }
+
+func TestInterceptionStays(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "0": false, "1": true, "yes": true} {
+		got := interceptionStays(func(name string) string {
+			if name != "BROCLI_KEEP_INTERCEPTION" {
+				t.Errorf("read %q", name)
+			}
+			return value
+		})
+		if got != want {
+			t.Errorf("BROCLI_KEEP_INTERCEPTION=%q: got %v, want %v", value, got, want)
+		}
+	}
+}
